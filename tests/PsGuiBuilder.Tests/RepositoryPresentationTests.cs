@@ -21,6 +21,7 @@ public class RepositoryPresentationTests
             "This project is a personal side project created by Thomas Schueler (T2112 / thomas@schuelertech.com) entirely on personal time using personal equipment and resources. It is not related to any employment, has no connection to any employer, and no employer resources, time, code, or intellectual property were used in its creation or development.";
 
         var value = readme.IndexOf("Shellmason builds a PowerShell command from cascading menus", StringComparison.Ordinal);
+        var names = readme.IndexOf("## Names", StringComparison.Ordinal);
         var what = readme.IndexOf("## What it is", StringComparison.Ordinal);
         var shots = readme.IndexOf("## Screenshots", StringComparison.Ordinal);
         var install = readme.IndexOf("## Install", StringComparison.Ordinal);
@@ -30,7 +31,7 @@ public class RepositoryPresentationTests
         var links = readme.IndexOf("## Changelog and issues", StringComparison.Ordinal);
         var owned = readme.IndexOf(ownership, StringComparison.Ordinal);
 
-        Assert.True(value >= 0 && value < what);
+        Assert.True(value >= 0 && names > value && names < what);
         Assert.True(what < shots && shots < install && install < usage);
         Assert.True(usage < stack && stack < architecture && architecture < links && links < owned);
         Assert.Contains("Personal project by Thomas Schueler, built on personal time and equipment. See [OWNERSHIP.md](OWNERSHIP.md).", readme, StringComparison.Ordinal);
@@ -39,7 +40,11 @@ public class RepositoryPresentationTests
         const string naming = "The repository is [T2112/Shellmason](https://github.com/T2112/Shellmason). The program file is `Shellmason.exe`.";
         Assert.Contains(naming, readme, StringComparison.Ordinal);
         Assert.Equal(1, Count(readme, naming));
-        Assert.DoesNotContain("ps-gui-builder", readme, StringComparison.OrdinalIgnoreCase);
+        const string formerName =
+            "This repository was formerly T2112/ps-gui-builder (old URLs redirect). The sister project Rummagarr lives at [https://github.com/T2112/Rummagarr](https://github.com/T2112/Rummagarr) (formerly lidarr-soulseek).";
+        Assert.Contains(formerName, readme, StringComparison.Ordinal);
+        Assert.Equal(1, Count(readme, "ps-gui-builder"));
+        Assert.DoesNotContain("github.com/T2112/ps-gui-builder", readme, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("docs/screenshots/README.md", readme, StringComparison.Ordinal);
         Assert.Contains("https://github.com/T2112/Shellmason/releases/latest", readme, StringComparison.Ordinal);
         Assert.Contains("https://api.github.com/repos/T2112/Shellmason/releases/latest", readme, StringComparison.Ordinal);
@@ -111,7 +116,17 @@ public class RepositoryPresentationTests
             "installer/build.ps1"
         };
         foreach (var relative in files)
-            Assert.DoesNotContain("ps-gui-builder", Read(relative), StringComparison.OrdinalIgnoreCase);
+        {
+            var text = Read(relative);
+            if (relative == "README.md")
+            {
+                const string former = "This repository was formerly T2112/ps-gui-builder (old URLs redirect).";
+                Assert.Equal(1, Count(text, former));
+                text = text.Replace(former, "", StringComparison.Ordinal);
+            }
+
+            Assert.DoesNotContain("ps-gui-builder", text, StringComparison.OrdinalIgnoreCase);
+        }
 
         var props = Read("Directory.Build.props");
         Assert.Contains("<RepositoryUrl>https://github.com/T2112/Shellmason</RepositoryUrl>", props, StringComparison.Ordinal);
