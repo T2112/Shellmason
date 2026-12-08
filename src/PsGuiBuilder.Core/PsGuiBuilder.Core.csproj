@@ -8,7 +8,7 @@
     <TargetFramework>net8.0</TargetFramework>
     <RootNamespace>PsGuiBuilder.Core</RootNamespace>
     <AssemblyName>PsGuiBuilder.Core</AssemblyName>
-    <Description>Personal PowerShell GUI Command Builder core library.</Description>
+    <Description>Personal Shellmason core library.</Description>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="PsGuiBuilder.Tests" />

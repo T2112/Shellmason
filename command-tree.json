@@ -1316,7 +1316,7 @@
               "label": "key",
               "type": "string",
               "required": true,
-              "placeholder": "HKCU:\\Software\\PsGuiBuilder"
+              "placeholder": "HKCU:\\Software\\Shellmason"
             }
           ]
         },

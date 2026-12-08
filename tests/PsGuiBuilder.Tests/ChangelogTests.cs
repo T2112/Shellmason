@@ -26,6 +26,8 @@ public class ChangelogTests
         Assert.Contains("%APPDATA%\\PsGuiBuilder", rename, StringComparison.Ordinal);
         Assert.Contains("https://github.com/T2112/Shellmason", rename, StringComparison.Ordinal);
         Assert.DoesNotContain("ps-gui-builder", rename, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("SHELLMASON_SHELL", rename, StringComparison.Ordinal);
+        Assert.Contains("`PSGUIBUILDER_SHELL` is unchanged.", rename, StringComparison.Ordinal);
 
         var notes = Changelog.ReleaseNotes(changelog, version);
         Assert.NotNull(notes);
@@ -52,6 +54,15 @@ public class ChangelogTests
         Assert.Contains("self-contained win-x64", first, StringComparison.Ordinal);
         Assert.Null(Changelog.Section(changelog, "0.9.0"));
         Assert.Null(Changelog.ReleaseNotes(changelog, "9.9.9"));
+
+        var unreleasedAt = changelog.IndexOf("## Unreleased", StringComparison.Ordinal);
+        var currentAt = changelog.IndexOf("## 0.4.0", StringComparison.Ordinal);
+        Assert.True(unreleasedAt >= 0 && unreleasedAt < currentAt);
+        var unreleased = changelog[unreleasedAt..currentAt];
+        Assert.Contains("`SHELLMASON_SHELL`", unreleased, StringComparison.Ordinal);
+        Assert.Contains("`PSGUIBUILDER_SHELL` is still read when `SHELLMASON_SHELL` is not set.", unreleased, StringComparison.Ordinal);
+        Assert.Contains("`HKCU:\\Software\\Shellmason`", unreleased, StringComparison.Ordinal);
+        Assert.Contains("`Shellmason-<guid>.ps1`", unreleased, StringComparison.Ordinal);
     }
 
     [Fact]

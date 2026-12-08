@@ -2,6 +2,13 @@
 
 Versions follow the `VERSION` file. A `v*` tag on that version publishes the GitHub Release. Each section is what shipped in that version.
 
+## Unreleased
+
+- The core library, the elevated helper, and the in-process PowerShell host describe themselves as Shellmason.
+- The example registry key in the command tree is `HKCU:\Software\Shellmason`.
+- A long command that is written to a temporary script is named `Shellmason-<guid>.ps1`.
+- `SHELLMASON_SHELL` chooses the PowerShell 7 executable. `PSGUIBUILDER_SHELL` is still read when `SHELLMASON_SHELL` is not set. A command that asks for Windows PowerShell 5.1 ignores both.
+
 ## 0.4.0
 
 - The GitHub repository is [T2112/Shellmason](https://github.com/T2112/Shellmason). The README, docs, badges, issue templates, project metadata, and the in-app update check use that name.
