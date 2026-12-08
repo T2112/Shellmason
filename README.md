@@ -11,6 +11,10 @@ Personal project by Thomas Schueler, built on personal time and equipment. See [
 
 The repository is [T2112/Shellmason](https://github.com/T2112/Shellmason). The program file is `Shellmason.exe`.
 
+## Names
+
+This repository was formerly T2112/ps-gui-builder (old URLs redirect). The sister project Rummagarr lives at [https://github.com/T2112/Rummagarr](https://github.com/T2112/Rummagarr) (formerly lidarr-soulseek).
+
 ## What it is
 
 Shellmason is a Windows desktop app for people who know the task and want the command written, quoted, and run. You walk a set of menus, fill a sentence, and read the console output at the top of the window. Commands that need administrator approval go through a UAC prompt.
