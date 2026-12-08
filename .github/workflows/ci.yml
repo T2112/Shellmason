@@ -62,6 +62,15 @@ jobs:
           }
           $setup = "artifacts/Shellmason-Setup-$version.exe"
           $sum = "$setup.sha256"
+          $sumName = "Shellmason-Setup-$version.exe.sha256"
+          if (-not (Test-Path -LiteralPath $setup)) { throw "Release $tag is missing $(Split-Path -Leaf $setup)." }
+          if (-not (Test-Path -LiteralPath $sum)) { throw "Release $tag is missing $sumName. A release asset without a checksum is not published." }
+          $publishedHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          $checksumLine = (Get-Content -LiteralPath $sum -Raw).Trim()
+          $checksumMatch = [regex]::Match($checksumLine, '^([0-9a-f]{64})(\s|$)')
+          if (-not $checksumMatch.Success -or $checksumMatch.Groups[1].Value -ne $publishedHash) {
+            throw "Release $tag checksum does not match $sumName. A release asset without a checksum is not published."
+          }
           $notesFile = Join-Path $env:RUNNER_TEMP "shellmason-release-notes.md"
           if (Test-Path -LiteralPath $notesFile) { Remove-Item -LiteralPath $notesFile -Force }
           # scripts/New-ReleaseNotes.ps1 writes the CHANGELOG.md section and the ownership note.
@@ -91,8 +100,17 @@ jobs:
           if ($view.isDraft) { throw "Release $tag is a draft. Shellmason publishes a normal release." }
           if ($view.isPrerelease) { throw "Release $tag is a prerelease. Shellmason publishes a normal release." }
           $setupName = "Shellmason-Setup-$version.exe"
-          $found = @($view.assets | Where-Object { $_.name -eq $setupName })
+          $assetNames = @($view.assets | ForEach-Object { $_.name })
+          $found = @($assetNames | Where-Object { $_ -eq $setupName })
           if ($found.Count -lt 1) { throw "Release $tag is missing $setupName." }
+          $foundSum = @($assetNames | Where-Object { $_ -eq $sumName })
+          if ($foundSum.Count -lt 1) { throw "Release $tag is missing $sumName. A release asset without a checksum is not published." }
+          foreach ($name in $assetNames) {
+            if ($name.EndsWith(".sha256")) { continue }
+            $expected = "$name.sha256"
+            $sidecar = @($assetNames | Where-Object { $_ -eq $expected })
+            if ($sidecar.Count -lt 1) { throw "Release $tag asset $name has no $expected. A release asset without a checksum is not published." }
+          }
 
   linux:
     name: Core tests on Linux

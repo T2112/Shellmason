@@ -14,12 +14,33 @@ public enum UpdatePromptKind
     Prompt
 }
 
-public sealed class UpdateCheckException : Exception
+public class UpdateCheckException : Exception
 {
     public UpdateCheckException(string message)
         : base(message)
     {
     }
+
+    public UpdateCheckException(string message, Exception? innerException)
+        : base(message, innerException)
+    {
+    }
+}
+
+public sealed class UpdateVerificationException : UpdateCheckException
+{
+    public const string PlainSentence = "The update was blocked because it could not be verified.";
+
+    public static string BlockedMessage =>
+        PlainSentence + " Download the installer from " + UpdateRelease.ReleasesPageUrl;
+
+    public UpdateVerificationException(string reason, Exception? innerException = null)
+        : base(BlockedMessage, innerException)
+    {
+        Reason = reason;
+    }
+
+    public string Reason { get; }
 }
 
 public sealed class UpdateStatus

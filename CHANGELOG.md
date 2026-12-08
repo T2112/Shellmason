@@ -2,6 +2,10 @@
 
 Versions follow the `VERSION` file. A `v*` tag on that version publishes the GitHub Release. Each section is what shipped in that version.
 
+## Unreleased
+
+- In-app updates fail closed. If the SHA-256 checksum is missing, cannot be fetched, cannot be parsed, or does not match the downloaded installer, Shellmason deletes the download, does not start it, writes the reason to `%APPDATA%\Shellmason\update.log`, and shows that the update was blocked because it could not be verified, with a link to the releases page. The checksum is the `.sha256` file on the same GitHub release. It checks integrity, not authenticity. The installer is not code-signed.
+
 ## 0.4.0
 
 - The GitHub repository is [T2112/Shellmason](https://github.com/T2112/Shellmason). The README, docs, badges, issue templates, project metadata, and the in-app update check use that name.

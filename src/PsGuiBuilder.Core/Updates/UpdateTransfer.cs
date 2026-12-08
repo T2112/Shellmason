@@ -2,6 +2,8 @@
 // Developed on personal time using personal equipment.
 // Not related to any employment.
 
+using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -41,18 +43,71 @@ public static class UpdateChecksum
         return Convert.ToHexString(hash).ToLowerInvariant();
     }
 
-    public static void Verify(string path, long expectedSize, string? expectedSha256)
+    public static void Verify(string path, long expectedSize, string expectedSha256)
     {
         var size = new FileInfo(path).Length;
         if (size != expectedSize)
             throw new UpdateCheckException("Download is " + size + " bytes, but the release says " + expectedSize + ".");
 
         if (string.IsNullOrWhiteSpace(expectedSha256))
-            return;
+            throw UpdateLog.Block("The release checksum is missing.");
 
         var actual = File(path);
         if (!actual.Equals(expectedSha256, StringComparison.OrdinalIgnoreCase))
-            throw new UpdateCheckException("Download checksum does not match the release.");
+        {
+            throw UpdateLog.Block(
+                "The download checksum does not match the release. The release published "
+                + expectedSha256.Trim()
+                + " and the download is "
+                + actual
+                + ".");
+        }
+    }
+}
+
+public static class UpdateLog
+{
+    internal static readonly AsyncLocal<string?> OverridePath = new();
+
+    public const string FileName = "update.log";
+
+    public static string PathFor(string applicationData) =>
+        Path.Combine(applicationData, CommandTreeLocations.UserFolderName, FileName);
+
+    public static UpdateVerificationException Block(string reason, Exception? inner = null)
+    {
+        VerificationBlocked(reason);
+        return new UpdateVerificationException(reason, inner);
+    }
+
+    public static void VerificationBlocked(string reason) =>
+        Write("Update blocked because it could not be verified: " + reason);
+
+    public static void Write(string message)
+    {
+        var line = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture) + " " + message;
+        Trace.TraceError(line);
+        try
+        {
+            var path = OverridePath.Value;
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                var root = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                if (string.IsNullOrWhiteSpace(root))
+                    return;
+
+                path = PathFor(root);
+            }
+
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory))
+                Directory.CreateDirectory(directory);
+
+            System.IO.File.AppendAllText(path, line + Environment.NewLine);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 }
 
@@ -175,31 +230,73 @@ public sealed class GitHubUpdateClient : IDisposable
         if (!UpdateUrls.IsGitHub(status.AssetUrl))
             throw new UpdateCheckException("The download URL is not a GitHub release URL.");
 
-        var directory = Path.GetDirectoryName(destinationPath);
-        if (!string.IsNullOrEmpty(directory))
-            Directory.CreateDirectory(directory);
-
         var partial = destinationPath + ".part";
         try
         {
-            await DownloadFileAsync(status.AssetUrl, partial, progress, cancellationToken).ConfigureAwait(false);
-            string? checksum = null;
-            if (status.ChecksumUrl is not null)
-            {
-                var text = await DownloadTextAsync(status.ChecksumUrl, cancellationToken).ConfigureAwait(false);
-                checksum = UpdateChecksum.Parse(text);
-            }
+            var checksumUrl = status.ChecksumUrl;
+            if (string.IsNullOrWhiteSpace(checksumUrl) || !UpdateUrls.IsGitHub(checksumUrl))
+                throw UpdateLog.Block("The release checksum is missing.");
 
+            var directory = Path.GetDirectoryName(destinationPath);
+            if (!string.IsNullOrEmpty(directory))
+                Directory.CreateDirectory(directory);
+
+            await DownloadFileAsync(status.AssetUrl, partial, progress, cancellationToken).ConfigureAwait(false);
+            var checksum = await ReadChecksumAsync(checksumUrl, cancellationToken).ConfigureAwait(false);
             UpdateChecksum.Verify(partial, status.AssetSize.Value, checksum);
             System.IO.File.Move(partial, destinationPath, overwrite: true);
             return destinationPath;
         }
         catch
         {
+            DeletePartial(partial);
+            throw;
+        }
+    }
+
+    private async Task<string> ReadChecksumAsync(string url, CancellationToken cancellationToken)
+    {
+        string text;
+        try
+        {
+            text = await DownloadTextAsync(url, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsChecksumFetchFailure(ex, cancellationToken))
+        {
+            throw UpdateLog.Block("The release checksum could not be fetched. " + ex.Message, ex);
+        }
+
+        try
+        {
+            return UpdateChecksum.Parse(text);
+        }
+        catch (UpdateCheckException ex) when (ex is not UpdateVerificationException)
+        {
+            throw UpdateLog.Block("The release checksum could not be parsed. " + ex.Message, ex);
+        }
+    }
+
+    private static bool IsChecksumFetchFailure(Exception exception, CancellationToken cancellationToken)
+    {
+        if (exception is UpdateVerificationException)
+            return false;
+
+        if (cancellationToken.IsCancellationRequested && exception is OperationCanceledException)
+            return false;
+
+        return exception is HttpRequestException or TaskCanceledException or OperationCanceledException or UpdateCheckException;
+    }
+
+    private static void DeletePartial(string partial)
+    {
+        try
+        {
             if (System.IO.File.Exists(partial))
                 System.IO.File.Delete(partial);
-
-            throw;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            UpdateLog.Write("Could not delete the unverified download " + partial + ": " + ex.Message);
         }
     }
 
@@ -247,7 +344,13 @@ public sealed class GitHubUpdateClient : IDisposable
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         using var response = await SendAsync(new Uri(url), HttpCompletionOption.ResponseContentRead, timeout.Token).ConfigureAwait(false);
         if (response.StatusCode != HttpStatusCode.OK)
-            throw new UpdateCheckException("Could not download the release checksum. The update was not installed.");
+        {
+            var body = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            if (IsRateLimited(response.StatusCode, body))
+                throw new UpdateCheckException("Could not download the release checksum. GitHub rate limit reached.");
+
+            throw new UpdateCheckException("Could not download the release checksum (HTTP " + (int)response.StatusCode + ").");
+        }
 
         return await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
     }

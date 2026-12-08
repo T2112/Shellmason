@@ -28,7 +28,7 @@ The curated tree has 19 categories and 115 commands: files, processes, services,
 - Run as the current user, elevated after UAC, or inside the app with the embedded PowerShell 7 engine.
 - An installed-command browser with search and module, noun, and verb filters. The form is built from that command's parameter sets.
 - A confirmation before a missing module is installed.
-- An update check against the latest GitHub release. The download is checked against the published size and checksum.
+- An update check against the latest GitHub release. The download fails closed unless the published SHA-256 checksum matches.
 - A per-user command tree that upgrades do not overwrite.
 
 ## Screenshots
@@ -53,9 +53,15 @@ The setup program shows [OWNERSHIP.md](OWNERSHIP.md), then [LICENSE](LICENSE). I
 
 The Program Files copy of `command-tree.json` is the default. The first launch copies it to `%APPDATA%\Shellmason\command-tree.json` when that file is not already there, and uses that file from then on. If `%APPDATA%\PsGuiBuilder` already has JSON files, the first launch copies the ones that are not in the Shellmason folder yet, including `command-tree.json`, and leaves the old folder in place. Edit the Shellmason copy. An upgrade replaces the Program Files default and does not overwrite the AppData file. **Load new default commands** adds commands that are in the new default and missing from your AppData copy. It leaves entries you already have, including edits, as they are. Delete the AppData file to seed a new copy from the upgraded default. `--tree path\to\command-tree.json` overrides both. A dev build does not create the AppData file unless it is already there.
 
-On launch, and from Help > Check for updates, Shellmason asks `https://api.github.com/repos/T2112/Shellmason/releases/latest` with no token. A newer published release offers to download `Shellmason-Setup-<version>.exe`, check its size and checksum, and run it. That is the same installer file name Shellmason 0.3.0 looks for. Later asks again next time. Skip this version stays quiet until a newer release. A copy started from source only points at the release page.
-
 Uninstall leaves the AppData command tree in place.
+
+## Updates
+
+On launch, and from Help > Check for updates, Shellmason asks `https://api.github.com/repos/T2112/Shellmason/releases/latest` with no token. A newer published release offers to download `Shellmason-Setup-<version>.exe`. Later asks again next time. Skip this version stays quiet until a newer release. A copy started from source only points at the release page.
+
+The update fails closed. Shellmason also downloads `Shellmason-Setup-<version>.exe.sha256` from that same GitHub release and compares it to the installer. If the checksum is missing, cannot be fetched, cannot be parsed, or does not match the file, Shellmason deletes the download and does not start it. You see a plain error that the update was blocked because it could not be verified, with a link to the [releases page](https://github.com/T2112/Shellmason/releases/latest) so you can download the installer yourself. The reason is written to `%APPDATA%\Shellmason\update.log`.
+
+The checksum comes from the same GitHub release as the installer. It verifies integrity, not authenticity. The installer is not code-signed.
 
 ## Usage
 
@@ -88,7 +94,7 @@ The long version is [ARCHITECTURE.md](ARCHITECTURE.md). What the code does:
 - A secret is shown as `***` in the preview. It is not written into the command tree, the preview, or a script file. It is handed to the PowerShell process on standard input as a `ConvertTo-SecureString` prologue. The credential dialog starts empty on every run, and that password is discarded when the run ends.
 - The first launch copies JSON from `%APPDATA%\PsGuiBuilder` into `%APPDATA%\Shellmason` when the new file is missing, and leaves the old folder. **Load new default commands** adds entries that are in the new default and missing from the user file.
 - Installed commands come from `Get-Module -ListAvailable` and `Get-Command`, cached per shell (PowerShell 7 or Windows PowerShell 5.1). The form uses parameter sets, types, mandatory flags, `ValidateSet` choices, and the `Get-Help` synopsis. Shellmason does not call `Update-Help`.
-- A manual run from `main`, or a `v*` tag, publishes a normal GitHub Release (not a draft and not a prerelease) with `Shellmason-Setup-<version>.exe` and its `.sha256`. The release body is the matching `CHANGELOG.md` section plus the personal-ownership note, written by [`scripts/New-ReleaseNotes.ps1`](scripts/New-ReleaseNotes.ps1). The job stops, and does not publish, when that section is missing. Pull requests do not publish a release.
+- A manual run from `main`, or a `v*` tag, publishes a normal GitHub Release (not a draft and not a prerelease) with `Shellmason-Setup-<version>.exe` and a `.sha256` for every release asset. The job does not publish when a checksum is missing. The release body is the matching `CHANGELOG.md` section plus the personal-ownership note, written by [`scripts/New-ReleaseNotes.ps1`](scripts/New-ReleaseNotes.ps1). The job stops, and does not publish, when that section is missing. Pull requests do not publish a release.
 
 ## Changelog and issues
 
