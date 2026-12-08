@@ -106,6 +106,8 @@ internal static class UpdateFileLock
 {
     private const uint GenericRead = 0x80000000;
     private const uint FileShareRead = 0x00000001;
+    private const uint FileShareWrite = 0x00000002;
+    private const uint FileAttributeNormal = 0x00000080;
 
     public static FileStream HoldForLaunch(FileStream writer)
     {
@@ -119,19 +121,55 @@ internal static class UpdateFileLock
             return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         }
 
-        // Reopen the same file object. A path lookup here could observe a swapped file.
-        var handle = ReOpenFile(writer.SafeFileHandle, GenericRead, FileShareRead, 0);
-        if (handle.IsInvalid)
+        return ReopenReadOnly(writer);
+    }
+
+    private static FileStream ReopenReadOnly(FileStream writer)
+    {
+        // The new handle's share mode has to allow the writer's access, so the first reopen
+        // still shares write. After the writer is closed, a second reopen drops that share.
+        SafeFileHandle bridge;
+        try
         {
-            var error = Marshal.GetLastWin32Error();
-            handle.Dispose();
+            bridge = Reopen(writer.SafeFileHandle, GenericRead, FileShareRead | FileShareWrite);
+        }
+        catch
+        {
             writer.Dispose();
-            throw UpdateLog.Block("Could not keep the installer open after verification (Windows error " + error + ").");
+            throw;
         }
 
-        var reader = new FileStream(handle, FileAccess.Read, 4096);
         writer.Dispose();
-        return reader;
+        try
+        {
+            var locked = Reopen(bridge, GenericRead, FileShareRead);
+            return new FileStream(locked, FileAccess.Read, 4096);
+        }
+        finally
+        {
+            bridge.Dispose();
+        }
+    }
+
+    private static SafeFileHandle Reopen(SafeFileHandle original, uint access, uint share)
+    {
+        var handle = ReOpenFile(original, access, share, 0);
+        if (!handle.IsInvalid)
+            return handle;
+
+        var error = Marshal.GetLastWin32Error();
+        handle.Dispose();
+        if (error == 87)
+        {
+            handle = ReOpenFile(original, access, share, FileAttributeNormal);
+            if (!handle.IsInvalid)
+                return handle;
+
+            error = Marshal.GetLastWin32Error();
+            handle.Dispose();
+        }
+
+        throw UpdateLog.Block("Could not keep the installer open after verification (Windows error " + error + ").");
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]
