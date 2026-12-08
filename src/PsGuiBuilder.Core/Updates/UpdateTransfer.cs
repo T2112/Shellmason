@@ -45,14 +45,29 @@ public static class UpdateChecksum
 
     public static void Verify(string path, long expectedSize, string expectedSha256)
     {
-        var size = new FileInfo(path).Length;
-        if (size != expectedSize)
-            throw new UpdateCheckException("Download is " + size + " bytes, but the release says " + expectedSize + ".");
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        Verify(stream, expectedSize, expectedSha256);
+    }
+
+    public static void Verify(Stream stream, long expectedSize, string expectedSha256)
+    {
+        if (stream is null)
+            throw new ArgumentNullException(nameof(stream));
+        if (!stream.CanSeek)
+            throw new UpdateCheckException("The download could not be rechecked.");
+
+        if (stream.Length != expectedSize)
+        {
+            var message = "Download is " + stream.Length + " bytes, but the release says " + expectedSize + ".";
+            UpdateLog.Write("Update blocked because it could not be verified: " + message);
+            throw new UpdateCheckException(message);
+        }
 
         if (string.IsNullOrWhiteSpace(expectedSha256))
             throw UpdateLog.Block("The release checksum is missing.");
 
-        var actual = File(path);
+        stream.Position = 0;
+        var actual = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
         if (!actual.Equals(expectedSha256, StringComparison.OrdinalIgnoreCase))
         {
             throw UpdateLog.Block(
@@ -161,14 +176,16 @@ public sealed class GitHubUpdateClient : IDisposable
     private readonly HttpClient _http;
     private readonly HttpMessageHandler _handler;
     private readonly bool _disposeHandler;
+    private readonly TimeSpan _checksumTimeout;
 
-    public GitHubUpdateClient(HttpMessageHandler handler, string currentVersion, bool disposeHandler = false)
+    public GitHubUpdateClient(HttpMessageHandler handler, string currentVersion, bool disposeHandler = false, TimeSpan? checksumTimeout = null)
     {
         if (handler is null)
             throw new ArgumentNullException(nameof(handler));
 
         _handler = handler;
         _disposeHandler = disposeHandler;
+        _checksumTimeout = checksumTimeout ?? TimeSpan.FromSeconds(30);
         _http = new HttpClient(handler, disposeHandler: false)
         {
             Timeout = Timeout.InfiniteTimeSpan
@@ -219,7 +236,7 @@ public sealed class GitHubUpdateClient : IDisposable
         }
     }
 
-    public async Task<string> DownloadAsync(
+    public async Task<VerifiedInstaller> DownloadAsync(
         UpdateStatus status,
         string destinationPath,
         Action<long, long>? progress,
@@ -230,7 +247,8 @@ public sealed class GitHubUpdateClient : IDisposable
         if (!UpdateUrls.IsGitHub(status.AssetUrl))
             throw new UpdateCheckException("The download URL is not a GitHub release URL.");
 
-        var partial = destinationPath + ".part";
+        FileStream? writer = null;
+        FileStream? held = null;
         try
         {
             var checksumUrl = status.ChecksumUrl;
@@ -241,15 +259,34 @@ public sealed class GitHubUpdateClient : IDisposable
             if (!string.IsNullOrEmpty(directory))
                 Directory.CreateDirectory(directory);
 
-            await DownloadFileAsync(status.AssetUrl, partial, progress, cancellationToken).ConfigureAwait(false);
+            // Share.Read blocks a replacement while this handle is open. Launch uses the same file.
+            writer = new FileStream(destinationPath, FileMode.Create, FileAccess.ReadWrite, FileShare.Read);
+            await DownloadToStreamAsync(status.AssetUrl, writer, progress, cancellationToken).ConfigureAwait(false);
+            await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
             var checksum = await ReadChecksumAsync(checksumUrl, cancellationToken).ConfigureAwait(false);
-            UpdateChecksum.Verify(partial, status.AssetSize.Value, checksum);
-            System.IO.File.Move(partial, destinationPath, overwrite: true);
-            return destinationPath;
+            UpdateChecksum.Verify(writer, status.AssetSize.Value, checksum);
+            held = UpdateFileLock.HoldForLaunch(writer);
+            writer = null;
+            var verified = new VerifiedInstaller(destinationPath, held, status.AssetSize.Value, checksum);
+            try
+            {
+                verified.Reconfirm();
+            }
+            catch
+            {
+                verified.Dispose();
+                held = null;
+                throw;
+            }
+
+            held = null;
+            return verified;
         }
         catch
         {
-            DeletePartial(partial);
+            writer?.Dispose();
+            held?.Dispose();
+            DeletePartial(destinationPath);
             throw;
         }
     }
@@ -307,7 +344,7 @@ public sealed class GitHubUpdateClient : IDisposable
             _handler.Dispose();
     }
 
-    private async Task DownloadFileAsync(string url, string path, Action<long, long>? progress, CancellationToken cancellationToken)
+    private async Task DownloadToStreamAsync(string url, Stream output, Action<long, long>? progress, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromMinutes(10));
@@ -323,7 +360,6 @@ public sealed class GitHubUpdateClient : IDisposable
 
         var total = response.Content.Headers.ContentLength ?? 0;
         await using var input = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
-        await using var output = System.IO.File.Create(path);
         var buffer = new byte[64 * 1024];
         long done = 0;
         while (true)
@@ -341,7 +377,7 @@ public sealed class GitHubUpdateClient : IDisposable
     private async Task<string> DownloadTextAsync(string url, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        timeout.CancelAfter(_checksumTimeout);
         using var response = await SendAsync(new Uri(url), HttpCompletionOption.ResponseContentRead, timeout.Token).ConfigureAwait(false);
         if (response.StatusCode != HttpStatusCode.OK)
         {

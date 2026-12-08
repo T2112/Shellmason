@@ -96,8 +96,9 @@ public class UpdateTests
         Directory.CreateDirectory(root);
         try
         {
-            var path = await client.DownloadAsync(status, Path.Combine(root, status.AssetName!), null, CancellationToken.None);
-            Assert.Equal(body.Length, new FileInfo(path).Length);
+            using var verified = await client.DownloadAsync(status, Path.Combine(root, status.AssetName!), null, CancellationToken.None);
+            Assert.Equal(body.Length, new FileInfo(verified.Path).Length);
+            verified.Reconfirm();
         }
         finally
         {
@@ -120,9 +121,10 @@ public class UpdateTests
         {
             using var client = Client(request => ChecksumOrInstaller(request, hash, body));
             var status = Release("0.4.0", body.Length);
-            var path = await client.DownloadAsync(status, Path.Combine(root, status.AssetName!), null, CancellationToken.None);
-            Assert.Equal(hash, UpdateChecksum.File(path));
-            Assert.False(File.Exists(path + ".part"));
+            using var verified = await client.DownloadAsync(status, Path.Combine(root, status.AssetName!), null, CancellationToken.None);
+            verified.Reconfirm();
+            Assert.Equal(hash, UpdateChecksum.File(verified.Path));
+            Assert.False(File.Exists(verified.Path + ".part"));
             Assert.DoesNotContain("blocked", log.Text, StringComparison.OrdinalIgnoreCase);
         }
         finally
@@ -173,7 +175,6 @@ public class UpdateTests
             var status = Release("0.4.0", body.Length, includeChecksum: false);
             Assert.Null(status.ChecksumUrl);
             var destination = Path.Combine(root, status.AssetName!);
-            File.WriteAllBytes(destination + ".part", body);
             var ex = await Assert.ThrowsAsync<UpdateVerificationException>(() =>
                 client.DownloadAsync(status, destination, null, CancellationToken.None));
             AssertBlocked(ex, log, "missing");
@@ -266,13 +267,12 @@ public class UpdateTests
         {
             var status = Release("0.4.0", body.Length);
             var destination = Path.Combine(root, status.AssetName!);
-            var partial = destination + ".part";
-            var sawPartial = false;
+            var sawFile = false;
             using var client = Client(request =>
             {
                 if (request.RequestUri!.AbsoluteUri.EndsWith(".sha256", StringComparison.Ordinal))
                 {
-                    sawPartial = File.Exists(partial);
+                    sawFile = File.Exists(destination);
                     return Text(wrong + "  " + status.AssetName + "\n");
                 }
 
@@ -280,7 +280,7 @@ public class UpdateTests
             });
             await Assert.ThrowsAsync<UpdateVerificationException>(() =>
                 client.DownloadAsync(status, destination, null, CancellationToken.None));
-            Assert.True(sawPartial);
+            Assert.True(sawFile);
             AssertNoDownload(destination);
         }
         finally
@@ -290,14 +290,178 @@ public class UpdateTests
     }
 
     [Fact]
-    public void Release_workflow_publishes_a_checksum_for_every_asset()
+    public async Task Checksum_accepts_crlf_and_uppercase()
+    {
+        var body = "installer-bytes"u8.ToArray();
+        var hash = HashOf(body);
+        var published = hash.ToUpperInvariant() + "  Shellmason-Setup-0.4.0.exe\r\n";
+        Assert.Equal(hash, UpdateChecksum.Parse(published));
+        Assert.Equal(hash, UpdateChecksum.Parse(hash.ToUpperInvariant() + "\r\n"));
+        var root = TempDirectory();
+        try
+        {
+            using var client = Client(request =>
+            {
+                if (request.RequestUri!.AbsoluteUri.EndsWith(".sha256", StringComparison.Ordinal))
+                    return Text(published);
+
+                return Bytes(body);
+            });
+            var status = Release("0.4.0", body.Length);
+            using var verified = await client.DownloadAsync(status, Path.Combine(root, status.AssetName!), null, CancellationToken.None);
+            verified.Reconfirm();
+            Assert.Equal(hash, UpdateChecksum.File(verified.Path));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Checksum_network_exception_stops()
+    {
+        var body = "installer-bytes"u8.ToArray();
+        using var log = new LogCapture();
+        var root = TempDirectory();
+        try
+        {
+            using var client = Client(request =>
+            {
+                if (request.RequestUri!.AbsoluteUri.EndsWith(".sha256", StringComparison.Ordinal))
+                    throw new HttpRequestException("The checksum host was unreachable.");
+
+                return Bytes(body);
+            });
+            var status = Release("0.4.0", body.Length);
+            var destination = Path.Combine(root, status.AssetName!);
+            var ex = await Assert.ThrowsAsync<UpdateVerificationException>(() =>
+                client.DownloadAsync(status, destination, null, CancellationToken.None));
+            AssertBlocked(ex, log, "could not be fetched");
+            Assert.Contains("unreachable", ex.Reason, StringComparison.OrdinalIgnoreCase);
+            AssertNoDownload(destination);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Checksum_timeout_stops()
+    {
+        var body = "installer-bytes"u8.ToArray();
+        var hash = HashOf(body);
+        using var log = new LogCapture();
+        var root = TempDirectory();
+        try
+        {
+            using var client = Client(
+                request => ChecksumOrInstaller(request, hash, body),
+                checksumTimeout: TimeSpan.FromMilliseconds(200),
+                stallChecksum: true);
+            var status = Release("0.4.0", body.Length);
+            var destination = Path.Combine(root, status.AssetName!);
+            var ex = await Assert.ThrowsAsync<UpdateVerificationException>(() =>
+                client.DownloadAsync(status, destination, null, CancellationToken.None));
+            AssertBlocked(ex, log, "could not be fetched");
+            AssertNoDownload(destination);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Size_mismatch_is_logged_and_stops()
+    {
+        var body = "installer-bytes"u8.ToArray();
+        var hash = HashOf(body);
+        using var log = new LogCapture();
+        var root = TempDirectory();
+        try
+        {
+            using var client = Client(request => ChecksumOrInstaller(request, hash, body));
+            var status = Release("0.4.0", body.Length + 9);
+            var destination = Path.Combine(root, status.AssetName!);
+            var ex = await Assert.ThrowsAnyAsync<UpdateCheckException>(() =>
+                client.DownloadAsync(status, destination, null, CancellationToken.None));
+            Assert.IsType<UpdateCheckException>(ex);
+            Assert.Contains("Download is " + body.Length + " bytes", ex.Message, StringComparison.Ordinal);
+            Assert.Contains("Download is " + body.Length + " bytes", log.Text, StringComparison.Ordinal);
+            Assert.Contains((body.Length + 9).ToString(System.Globalization.CultureInfo.InvariantCulture), log.Text, StringComparison.Ordinal);
+            AssertNoDownload(destination);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Verified_installer_is_rechecked_before_it_can_be_launched()
+    {
+        var body = "installer-bytes"u8.ToArray();
+        var hash = HashOf(body);
+        var root = TempDirectory();
+        try
+        {
+            using var client = Client(request => ChecksumOrInstaller(request, hash, body));
+            var status = Release("0.4.0", body.Length);
+            var destination = Path.Combine(root, status.AssetName!);
+            var installer = await client.DownloadAsync(status, destination, null, CancellationToken.None);
+            using (installer)
+            {
+                installer.Reconfirm();
+                if (OperatingSystem.IsWindows())
+                {
+                    Assert.Throws<IOException>(() => File.WriteAllBytes(destination, "swapped-install"u8.ToArray()));
+                    installer.Reconfirm();
+                    Assert.Equal(hash, UpdateChecksum.File(destination));
+                }
+                else
+                {
+                    File.WriteAllBytes(destination, "swapped-install"u8.ToArray());
+                    var ex = Assert.Throws<UpdateVerificationException>(() => installer.Reconfirm());
+                    Assert.Contains("does not match", ex.Reason, StringComparison.OrdinalIgnoreCase);
+                }
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Update_folder_does_not_inherit_the_temp_directory_acl()
+    {
+        var folder = UpdateDownloadLocation.Create();
+        try
+        {
+            Assert.True(Directory.Exists(folder));
+            Assert.Contains("Shellmason-update-", folder, StringComparison.Ordinal);
+            if (OperatingSystem.IsWindows())
+                Assert.True(UpdateDownloadLocation.BlocksInheritedAccess(folder));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Release_workflow_checks_the_checksum_before_publish()
     {
         var root = Path.GetDirectoryName(Repo.CommandTreePath())!;
         var workflow = File.ReadAllText(Path.Combine(root, ".github", "workflows", "ci.yml"));
         var build = File.ReadAllText(Path.Combine(root, "installer", "build.ps1"));
+        var create = workflow.IndexOf("gh release create $tag", StringComparison.Ordinal);
+        var guard = workflow.IndexOf("A release asset without a checksum is not published.", StringComparison.Ordinal);
+        Assert.True(guard >= 0 && create > guard);
+        Assert.DoesNotContain("A release asset without a checksum is not published.", workflow[create..], StringComparison.Ordinal);
         Assert.Contains("Shellmason-Setup-$version.exe.sha256", workflow, StringComparison.Ordinal);
-        Assert.Contains("A release asset without a checksum is not published.", workflow, StringComparison.Ordinal);
-        Assert.Contains("$name.sha256", workflow, StringComparison.Ordinal);
         Assert.Contains("$setup.sha256", build, StringComparison.Ordinal);
     }
 
@@ -346,8 +510,11 @@ public class UpdateTests
         return root;
     }
 
-    private static GitHubUpdateClient Client(Func<HttpRequestMessage, HttpResponseMessage> respond) =>
-        new(new ScriptedHandler(respond), "0.3.0");
+    private static GitHubUpdateClient Client(
+        Func<HttpRequestMessage, HttpResponseMessage> respond,
+        TimeSpan? checksumTimeout = null,
+        bool stallChecksum = false) =>
+        new(new ScriptedHandler(respond, stallChecksum), "0.3.0", checksumTimeout: checksumTimeout);
 
     private static HttpResponseMessage ChecksumOrInstaller(HttpRequestMessage request, string checksum, byte[] body)
     {
@@ -403,18 +570,26 @@ public class UpdateTests
     private sealed class ScriptedHandler : HttpMessageHandler
     {
         private readonly Func<HttpRequestMessage, HttpResponseMessage> _respond;
+        private readonly bool _stallChecksum;
 
-        public ScriptedHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) => _respond = respond;
+        public ScriptedHandler(Func<HttpRequestMessage, HttpResponseMessage> respond, bool stallChecksum = false)
+        {
+            _respond = respond;
+            _stallChecksum = stallChecksum;
+        }
 
         public string? Authorization { get; private set; }
 
         public string UserAgent { get; private set; } = "";
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Authorization = request.Headers.Authorization?.ToString();
             UserAgent = request.Headers.UserAgent.ToString();
-            return Task.FromResult(_respond(request));
+            if (_stallChecksum && request.RequestUri?.AbsoluteUri.EndsWith(".sha256", StringComparison.Ordinal) == true)
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+
+            return _respond(request);
         }
     }
 

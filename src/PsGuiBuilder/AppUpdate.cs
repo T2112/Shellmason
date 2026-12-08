@@ -150,35 +150,37 @@ public sealed class AppUpdateController
     {
         var progress = new UpdateProgressWindow { Owner = _owner };
         progress.Show();
-        string installer;
+        VerifiedInstaller? installer = null;
         try
         {
-            var folder = Path.Combine(Path.GetTempPath(), "Shellmason-update-" + Guid.NewGuid().ToString("N"));
+            var folder = UpdateDownloadLocation.Create();
             var destination = Path.Combine(folder, status.AssetName ?? "Shellmason-Setup.exe");
             installer = await _client.DownloadAsync(
                 status,
                 destination,
                 (done, total) => progress.Report(done, total),
                 CancellationToken.None).ConfigureAwait(true);
+            progress.Close();
+            installer.Reconfirm();
+            StartInstaller(installer.Path);
+            Application.Current?.Shutdown();
         }
         catch (UpdateVerificationException)
         {
             progress.Close();
             if (_owner.IsLoaded)
                 ShowBlocked();
-            return;
         }
         catch (Exception ex)
         {
             progress.Close();
             if (_owner.IsLoaded)
                 MessageBox.Show(_owner, ex.Message, ProductName.Name, MessageBoxButton.OK, MessageBoxImage.Error);
-            return;
         }
-
-        progress.Close();
-        StartInstaller(installer);
-        Application.Current?.Shutdown();
+        finally
+        {
+            installer?.Dispose();
+        }
     }
 
     private void ShowBlocked()
@@ -311,7 +313,7 @@ public static class UpdatePrompt
         };
         var detail = status.CanInstall
             ? "You are on " + status.Current + ". Update now downloads " + status.AssetName
-                + ", checks its size and checksum, and runs the installer only when the checksum matches. If the checksum cannot be verified, the download is deleted and the installer is not started. Windows may ask for administrator approval."
+                + ", checks its size and checksum, checks the checksum again before the installer starts, and runs it only when the checksum matches. If the checksum cannot be verified, the download is deleted and the installer is not started. Windows may ask for administrator approval."
             : "You are on " + status.Current + ". This copy was started from source, so it will not run the installer. Open the release page to download it.";
         var buttons = new StackPanel
         {
