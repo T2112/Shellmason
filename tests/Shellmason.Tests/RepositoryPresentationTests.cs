@@ -208,6 +208,9 @@ public class RepositoryPresentationTests
         Assert.Contains("Shellmason-update-", setup, StringComparison.Ordinal);
         Assert.Contains("SameDir(Parent, OriginalUserTemp)", setup, StringComparison.Ordinal);
         Assert.Contains("[IO.Path]::GetTempPath()", setup, StringComparison.Ordinal);
+        Assert.Contains("New-Object System.Text.UTF8Encoding $false", setup, StringComparison.Ordinal);
+        Assert.Contains("Result[1] = #$FEFF", setup, StringComparison.Ordinal);
+        Assert.Contains("ewNoWait, Code", setup, StringComparison.Ordinal);
         Assert.DoesNotContain("ExtractFileName(Parent), 'Temp'", setup, StringComparison.Ordinal);
         Assert.Contains("procedure ShowRestoreFailedNotice;", setup, StringComparison.Ordinal);
         Assert.Contains("ExecAsOriginalUser(PowershellExe,", setup, StringComparison.Ordinal);
@@ -221,6 +224,9 @@ public class RepositoryPresentationTests
         Assert.Contains("S-1-5-18", guard, StringComparison.Ordinal);
         Assert.Contains("S-1-5-32-545", guard, StringComparison.Ordinal);
         Assert.Contains("S-1-5-11", guard, StringComparison.Ordinal);
+        Assert.Contains("\"S-1-1-0\"", guard, StringComparison.Ordinal);
+        Assert.Contains("Assert-AdminOwner $parent", guard, StringComparison.Ordinal);
+        Assert.Contains("Removing that backup.", setup, StringComparison.Ordinal);
         Assert.Contains("Assert-ParentNotWritableByUsers", guard, StringComparison.Ordinal);
         Assert.Contains("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", guard, StringComparison.Ordinal);
         Assert.Contains("Protect-UpgradeBackup.ps1", setup, StringComparison.Ordinal);

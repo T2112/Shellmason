@@ -93,7 +93,7 @@ function Assert-ParentNotWritableByUsers([string] $Root) {
     }
     Assert-NoReparseOnChain $parent
     $acl = Get-Acl -LiteralPath $parent
-    $blocked = @("S-1-5-32-545", "S-1-5-11")
+    $blocked = @("S-1-5-32-545", "S-1-5-11", "S-1-1-0")
     # CreateFiles and CreateDirectories only. FullControl also contains read bits,
     # so folding it in would treat Users' normal ReadAndExecute grant as create access.
     $create = [int](
@@ -109,9 +109,10 @@ function Assert-ParentNotWritableByUsers([string] $Root) {
             catch { continue }
         }
         if (($blocked -contains $sid) -and (([int]$rule.FileSystemRights -band $create) -ne 0)) {
-            throw "Users or Authenticated Users can create items in $parent ($sid rights=$([int]$rule.FileSystemRights))."
+            throw "Users, Authenticated Users, or Everyone can create items in $parent ($sid rights=$([int]$rule.FileSystemRights))."
         }
     }
+    Assert-AdminOwner $parent
 }
 
 function Assert-AdminOwner([string] $ItemPath) {

@@ -105,6 +105,20 @@ function Assert-Restored($Before) {
     }
 }
 
+function Select-FileToLock {
+    $shared = @(Get-ChildItem -LiteralPath $install -Recurse -File | Where-Object {
+        $rel = RelativePath $install $_.FullName
+        Test-Path -LiteralPath (Join-Path $publish $rel)
+    })
+    if ($shared.Count -eq 0) { throw "No file from 0.3.0 is also in the new publish folder." }
+    $dll = $shared | Where-Object { $_.Name -eq "coreclr.dll" } | Select-Object -First 1
+    if ($null -eq $dll) {
+        $dll = $shared | Where-Object { $_.Extension -eq ".dll" } | Sort-Object Name | Select-Object -Last 1
+    }
+    if ($null -ne $dll) { return $dll }
+    return $shared | Sort-Object Name | Select-Object -Last 1
+}
+
 function Start-FileLock([string] $Path) {
     $lockScript = Join-Path $work "hold-lock.ps1"
     Set-Content -LiteralPath $lockScript -Encoding ascii -Value @'
@@ -127,11 +141,7 @@ function Invoke-FailedUpgrade([string] $Label, [string[]] $SetupArgs, [string] $
     Get-ChildItem -LiteralPath $install -Recurse -File | ForEach-Object {
         $before[(RelativePath $install $_.FullName)] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
     }
-    $late = Get-ChildItem -LiteralPath $install -Recurse -File | Where-Object {
-        $rel = RelativePath $install $_.FullName
-        Test-Path -LiteralPath (Join-Path $publish $rel)
-    } | Sort-Object Name | Select-Object -Last 1
-    if ($null -eq $late) { throw "No file from 0.3.0 is also in the new publish folder." }
+    $late = Select-FileToLock
     Write-Host "$Label locking $($late.Name)"
     $locker = Start-FileLock $late.FullName
     Start-Sleep -Seconds 2
@@ -218,10 +228,7 @@ try {
     Get-ChildItem -LiteralPath $install -Recurse -File | ForEach-Object {
         $before[(RelativePath $install $_.FullName)] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
     }
-    $late = Get-ChildItem -LiteralPath $install -Recurse -File | Where-Object {
-        $rel = RelativePath $install $_.FullName
-        Test-Path -LiteralPath (Join-Path $publish $rel)
-    } | Sort-Object Name | Select-Object -Last 1
+    $late = Select-FileToLock
     $locker = Start-FileLock $late.FullName
     Start-Sleep -Seconds 2
     $log = Join-Path $work "old-updater-abort.log"

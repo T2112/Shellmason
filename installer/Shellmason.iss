@@ -585,7 +585,8 @@ begin
   end;
   if BackupIsOlderThanInstalled then
   begin
-    Log('Not restoring an upgrade backup older than the installed program. The backup was left in place.');
+    Log('Not restoring an upgrade backup older than the installed program. Removing that backup.');
+    DiscardBackup;
     exit;
   end;
   Log('A previous upgrade stopped after backing up the program. Restoring that backup before this run continues.');
@@ -792,6 +793,13 @@ begin
   end;
 end;
 
+function WithoutBom(const Value: String): String;
+begin
+  Result := Trim(Value);
+  if (Result <> '') and (Result[1] = #$FEFF) then
+    Result := Trim(Copy(Result, 2, MaxInt));
+end;
+
 function SameDir(const Left, Right: String): Boolean;
 begin
   Result := (Left <> '') and (Right <> '') and
@@ -817,10 +825,15 @@ begin
   { The updater calls Path.GetTempPath in the user who started it, then quits.
     An elevated setup's own TEMP can be a different account. }
   Params := '-NoProfile -NonInteractive -Command ' +
-    QuoteArg('[IO.File]::WriteAllText(' + PsQuote(OutFile) + ', [IO.Path]::GetTempPath())');
+    QuoteArg('$u = New-Object System.Text.UTF8Encoding $false; [IO.File]::WriteAllText(' +
+      PsQuote(OutFile) + ', [IO.Path]::GetTempPath(), $u)');
   if ExecAsOriginalUser(PowershellExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code) and
     (Code = 0) and LoadStringFromFile(OutFile, Text) then
-    OriginalUserTempPath := Trim(String(Text));
+  begin
+    if (Length(Text) >= 3) and (Text[1] = #$EF) and (Text[2] = #$BB) and (Text[3] = #$BF) then
+      Text := Copy(Text, 4, MaxInt);
+    OriginalUserTempPath := WithoutBom(String(Text));
+  end;
   if OriginalUserTempPath = '' then
     OriginalUserTempPath := GetEnv('TEMP');
   if OriginalUserTempPath = '' then
@@ -902,10 +915,12 @@ begin
     MsgBox(Message, mbError, MB_OK);
     exit;
   end;
-  Script := ExpandConstant('{tmp}\shellmason-restore-failed.ps1');
+  // Not the setup temp directory: setup deletes that when it exits, and this notice must outlive setup.
+  Script := AddBackslash(OriginalUserTemp) + 'shellmason-restore-failed.ps1';
   if not SaveStringToFile(Script,
     'Add-Type -AssemblyName System.Windows.Forms' + #13#10 +
-    '[System.Windows.Forms.MessageBox]::Show(' + PsQuote(Message) + ', ''Shellmason'')' + #13#10,
+    '[System.Windows.Forms.MessageBox]::Show(' + PsQuote(Message) + ', ''Shellmason'')' + #13#10 +
+    'Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue' + #13#10,
     False) then
   begin
     Log('Could not write the restore-failed notice.');
@@ -913,7 +928,7 @@ begin
   end;
   if not ExecAsOriginalUser(PowershellExe,
     '-NoProfile -STA -ExecutionPolicy Bypass -File ' + QuoteArg(Script),
-    '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    '', SW_HIDE, ewNoWait, Code) then
     Log('Could not show the restore-failed notice.');
 end;
 
