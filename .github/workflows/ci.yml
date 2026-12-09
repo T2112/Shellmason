@@ -62,6 +62,25 @@ jobs:
           }
           $setup = "artifacts/Shellmason-Setup-$version.exe"
           $sum = "$setup.sha256"
+          $sumName = "Shellmason-Setup-$version.exe.sha256"
+          # This runs before gh release create. A failure here does not publish.
+          foreach ($path in @($setup, $sum)) {
+            $leaf = Split-Path -Leaf $path
+            if (-not (Test-Path -LiteralPath $path)) {
+              throw "Release $tag is missing $leaf. A release asset without a checksum is not published."
+            }
+            if ($leaf.EndsWith(".sha256")) { continue }
+            $sidecarName = "$leaf.sha256"
+            if (-not (Test-Path -LiteralPath "$path.sha256")) {
+              throw "Release $tag asset $leaf has no $sidecarName. A release asset without a checksum is not published."
+            }
+          }
+          $publishedHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          $checksumLine = (Get-Content -LiteralPath $sum -Raw).Trim()
+          $checksumMatch = [regex]::Match($checksumLine, '^([0-9a-f]{64})(\s|$)')
+          if (-not $checksumMatch.Success -or $checksumMatch.Groups[1].Value -ne $publishedHash) {
+            throw "Release $tag checksum does not match $sumName. A release asset without a checksum is not published."
+          }
           $notesFile = Join-Path $env:RUNNER_TEMP "shellmason-release-notes.md"
           if (Test-Path -LiteralPath $notesFile) { Remove-Item -LiteralPath $notesFile -Force }
           # scripts/New-ReleaseNotes.ps1 writes the CHANGELOG.md section and the ownership note.

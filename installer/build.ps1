@@ -73,7 +73,10 @@ $setup = Join-Path $root "artifacts\Shellmason-Setup-$version.exe"
 if (-not (Test-Path $setup)) { throw "Installer was not created at $setup." }
 
 $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($hash -notmatch '^[0-9a-f]{64}$') { throw "SHA-256 for $(Split-Path -Leaf $setup) was not produced." }
 $leaf = Split-Path $setup -Leaf
-Set-Content -Path "$setup.sha256" -Value "$hash  $leaf" -Encoding ascii
+$checksumPath = "$setup.sha256"
+Set-Content -Path $checksumPath -Value "$hash  $leaf" -Encoding ascii
+if (-not (Test-Path -LiteralPath $checksumPath)) { throw "Checksum was not written for $leaf." }
 Write-Host "Created $setup"
 Write-Host "$hash  $leaf"
