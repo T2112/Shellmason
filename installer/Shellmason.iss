@@ -1014,19 +1014,18 @@ end;
 function NewGuidN: String;
 var
   G: TInstallGuid;
-  Index: Integer;
 begin
   if CoCreateGuid(G) <> 0 then
   begin
-    Result := IntToStr(GetTickCount);
+    Result := 'fallback';
     exit;
   end;
   Result := HexByte((G.D1 shr 24) and $FF) + HexByte((G.D1 shr 16) and $FF) +
     HexByte((G.D1 shr 8) and $FF) + HexByte(G.D1 and $FF) +
     HexByte(G.D2 shr 8) + HexByte(G.D2 and $FF) +
-    HexByte(G.D3 shr 8) + HexByte(G.D3 and $FF);
-  for Index := 0 to 7 do
-    Result := Result + HexByte(G.D4[Index]);
+    HexByte(G.D3 shr 8) + HexByte(G.D3 and $FF) +
+    HexByte(G.D4[0]) + HexByte(G.D4[1]) + HexByte(G.D4[2]) + HexByte(G.D4[3]) +
+    HexByte(G.D4[4]) + HexByte(G.D4[5]) + HexByte(G.D4[6]) + HexByte(G.D4[7]);
 end;
 
 procedure ShowRestoreFailedNotice;
