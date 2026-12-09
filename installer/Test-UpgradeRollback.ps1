@@ -273,6 +273,88 @@ try {
     if ($extra.Count -gt 0) { throw "Successful silent upgrade opened more than one Shellmason.exe." }
     Stop-Process -Id $window.Id -Force
     Write-Host "Old updater success opened one Shellmason window without /RELAUNCH."
+
+    # Locked runtime DLLs. Record whether Restart Manager killed the locker.
+    # The tree must be a full new install or a full 0.3.0 restore, never a mix.
+    Install-030
+    $exe = Join-Path $install "PsGuiBuilder.exe"
+    $before = @{}
+    Get-ChildItem -LiteralPath $install -Recurse -File | ForEach-Object {
+        $before[(RelativePath $install $_.FullName)] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+    }
+    $runtimeNames = @("coreclr.dll", "hostfxr.dll", "System.Private.CoreLib.dll")
+    $lockers = @()
+    foreach ($name in $runtimeNames) {
+        $found = Get-ChildItem -LiteralPath $install -Recurse -File -Filter $name | Select-Object -First 1
+        if ($null -eq $found) { throw "0.3.0 is missing $name." }
+        $proc = Start-FileLock $found.FullName
+        $lockers += [pscustomobject]@{ Name = $name; Process = $proc; Path = $found.FullName }
+        Write-Host "runtime-dll-lock holding $name as pid $($proc.Id)"
+    }
+    Start-Sleep -Seconds 2
+    $log = Join-Path $work "runtime-dll-lock.log"
+    if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log -Force }
+    try {
+        $upgrade = Start-Process -FilePath $setup -ArgumentList ($oldUpdaterArgs + @("/DIR=$install", "/LOG=$log")) -PassThru
+        Wait-Setup $upgrade "runtime-dll-lock"
+        Write-Host "runtime-dll-lock exit code $($upgrade.ExitCode)"
+        foreach ($item in $lockers) {
+            $item.Process.Refresh()
+            if ($item.Process.HasExited) {
+                Write-Host "runtime-dll-lock $($item.Name) locker pid $($item.Process.Id) was killed (exit $($item.Process.ExitCode))"
+            }
+            else {
+                Write-Host "runtime-dll-lock $($item.Name) locker pid $($item.Process.Id) was still running"
+            }
+        }
+        foreach ($needle in @("Skipping", "in use", "Restoring")) {
+            $hits = @(Select-String -LiteralPath $log -Pattern $needle -SimpleMatch -ErrorAction SilentlyContinue)
+            Write-Host "runtime-dll-lock setup.log '$needle' lines: $($hits.Count)"
+            $hits | Select-Object -First 20 | ForEach-Object { Write-Host $_.Line.Trim() }
+        }
+        $manifest = Join-Path $PSScriptRoot "InstallManifest.txt"
+        if (-not (Test-Path -LiteralPath $manifest)) { throw "InstallManifest.txt was not written." }
+        $newOk = $true
+        foreach ($line in @(Get-Content -LiteralPath $manifest)) {
+            if ($line -notmatch '^([0-9a-f]{64})  (.+)$') { continue }
+            $path = Join-Path $install ($Matches[2] -replace '/', '\')
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $newOk = $false; break }
+            $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($hash -ne $Matches[1]) { $newOk = $false; break }
+        }
+        $manifestCopy = Join-Path $install "InstallManifest.txt"
+        if ($newOk -and (Test-Path -LiteralPath $manifestCopy)) {
+            $installedHash = (Get-FileHash -LiteralPath $manifestCopy -Algorithm SHA256).Hash
+            $shippedHash = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash
+            if ($installedHash -ne $shippedHash) { $newOk = $false }
+        }
+        else { $newOk = $false }
+        $oldOk = -not (Test-Path -LiteralPath (Join-Path $install "Shellmason.exe"))
+        if ($oldOk) {
+            foreach ($rel in $before.Keys) {
+                $path = Join-Path $install $rel
+                if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $oldOk = $false; break }
+                $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+                if ($hash -ne $before[$rel]) { $oldOk = $false; break }
+            }
+        }
+        if ($newOk -and -not $oldOk) {
+            Write-Host "runtime-dll-lock end state: full new install matching the manifest"
+        }
+        elseif ($oldOk -and -not $newOk) {
+            Write-Host "runtime-dll-lock end state: full restore of 0.3.0"
+        }
+        else {
+            throw "runtime-dll-lock left a mixed install. exit code $($upgrade.ExitCode)."
+        }
+    }
+    finally {
+        foreach ($item in $lockers) {
+            if ($item.Process -and -not $item.Process.HasExited) {
+                Stop-Process -Id $item.Process.Id -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
 }
 finally {
     Stop-App

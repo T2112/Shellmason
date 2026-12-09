@@ -216,6 +216,12 @@ public class RepositoryPresentationTests
         Assert.Contains("ExecAsOriginalUser(PowershellExe,", setup, StringComparison.Ordinal);
         Assert.Contains("function BackupIsOlderThanInstalled: Boolean;", setup, StringComparison.Ordinal);
         Assert.Contains("Could not remove the upgrade backup at ", setup, StringComparison.Ordinal);
+        Assert.Contains("InstallManifest.txt", setup, StringComparison.Ordinal);
+        Assert.Contains("function ShippedManifestMatches: Boolean;", setup, StringComparison.Ordinal);
+        Assert.Contains("The installed files were not committed.", setup, StringComparison.Ordinal);
+        Assert.Contains("shellmason-restore-failed-' + NewGuidN + '.ps1'", setup, StringComparison.Ordinal);
+        Assert.Contains("function CoCreateGuid(var Guid: TInstallGuid): Cardinal;", setup, StringComparison.Ordinal);
+        Assert.DoesNotContain("shellmason-restore-failed.ps1'", setup, StringComparison.Ordinal);
         Assert.Contains("if RestoreFailed then", setup, StringComparison.Ordinal);
         Assert.Contains("{autopf}\\Shellmason.upgrade-backup", setup, StringComparison.Ordinal);
         Assert.Contains("Ignoring an older upgrade backup in ProgramData. It is not restored.", setup, StringComparison.Ordinal);
@@ -226,7 +232,7 @@ public class RepositoryPresentationTests
         Assert.Contains("S-1-5-11", guard, StringComparison.Ordinal);
         Assert.Contains("\"S-1-1-0\"", guard, StringComparison.Ordinal);
         Assert.Contains("Assert-AdminOwner $parent", guard, StringComparison.Ordinal);
-        Assert.Contains("Removing that backup.", setup, StringComparison.Ordinal);
+        Assert.Contains("The installed files match the manifest. Removing the leftover upgrade backup.", setup, StringComparison.Ordinal);
         Assert.Contains("Assert-ParentNotWritableByUsers", guard, StringComparison.Ordinal);
         Assert.Contains("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", guard, StringComparison.Ordinal);
         Assert.Contains("Protect-UpgradeBackup.ps1", setup, StringComparison.Ordinal);

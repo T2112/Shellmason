@@ -33,10 +33,10 @@ public class ChangelogTests
         Assert.Contains("A byte-order mark on that path is ignored.", release, StringComparison.Ordinal);
         Assert.Contains("setup does not wait for OK", release, StringComparison.Ordinal);
         Assert.Contains("or if Everyone can", release, StringComparison.Ordinal);
-        Assert.Contains("That backup is removed so setup can continue.", release, StringComparison.Ordinal);
         Assert.Contains("names the setup log", release, StringComparison.Ordinal);
         Assert.Contains("Users or Authenticated Users can create files in Program Files", release, StringComparison.Ordinal);
-        Assert.Contains("older version than the installed one is not restored", release, StringComparison.Ordinal);
+        Assert.Contains("matches the manifest shipped with setup", release, StringComparison.Ordinal);
+        Assert.Contains("exits with code 5, the same code as a copy that was aborted", release, StringComparison.Ordinal);
         Assert.Contains("If the backup folder cannot be removed", release, StringComparison.Ordinal);
         Assert.Contains("Shortcuts and the uninstall registry entry are not in the backup.", release, StringComparison.Ordinal);
         Assert.Contains("shown only when this run closed the program", release, StringComparison.Ordinal);

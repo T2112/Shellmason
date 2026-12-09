@@ -70,6 +70,10 @@ Source: "Close-InstalledShellmason.ps1"; Flags: dontcopy
 ; Names of mscordaccore_*.dll and mscordbi_*.dll in the publish folder. build.ps1 writes this before ISCC.
 Source: "RuntimeKeep.txt"; Flags: dontcopy
 Source: "Protect-UpgradeBackup.ps1"; Flags: dontcopy
+; Relative path and SHA-256 of every file copied into {app}. build.ps1 writes this before ISCC.
+; The same file is also copied into the publish folder, so a finished install has it on disk.
+Source: "InstallManifest.txt"; Flags: dontcopy
+Source: "Test-InstallManifest.ps1"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\Shellmason.exe"; IconFilename: "{app}\Shellmason.exe"
@@ -109,6 +113,17 @@ var
   RestoreFailed: Boolean;
   OriginalUserTempRead: Boolean;
   OriginalUserTempPath: String;
+
+type
+  TInstallGuid = record
+    D1: LongWord;
+    D2: Word;
+    D3: Word;
+    D4: array[0..7] of Byte;
+  end;
+
+function CoCreateGuid(var Guid: TInstallGuid): Cardinal;
+  external 'CoCreateGuid@ole32.dll stdcall';
 
 function PowershellExe: String;
 begin
@@ -571,6 +586,95 @@ begin
     Log('Ignoring an older upgrade backup in ProgramData. It is not restored.');
 end;
 
+procedure LogTextLines(const Text: String);
+var
+  Rest, Line: String;
+  BreakAt: Integer;
+begin
+  Rest := Text;
+  while Rest <> '' do
+  begin
+    BreakAt := Pos(#10, Rest);
+    if BreakAt = 0 then
+    begin
+      Line := Rest;
+      Rest := '';
+    end
+    else
+    begin
+      Line := Copy(Rest, 1, BreakAt - 1);
+      Rest := Copy(Rest, BreakAt + 1, MaxInt);
+    end;
+    if (Line <> '') and (Line[Length(Line)] = #13) then
+      Line := Copy(Line, 1, Length(Line) - 1);
+    if Line <> '' then
+      Log(Line);
+  end;
+end;
+
+function ManifestMatches(const ManifestPath: String): Boolean;
+var
+  ResultPath, Params: String;
+  Code: Integer;
+  Text: AnsiString;
+begin
+  Result := False;
+  try
+    ExtractTemporaryFile('Test-InstallManifest.ps1');
+  except
+    Log('Could not extract the install-manifest check.');
+    exit;
+  end;
+  ResultPath := ExpandConstant('{tmp}\install-manifest-mismatch.txt');
+  if FileExists(ResultPath) then
+    DeleteFile(ResultPath);
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' +
+    QuoteArg(ExpandConstant('{tmp}\Test-InstallManifest.ps1')) +
+    ' -AppDir ' + QuoteArg(ExpandConstant('{app}')) +
+    ' -ManifestPath ' + QuoteArg(ManifestPath) +
+    ' -ResultPath ' + QuoteArg(ResultPath);
+  if not Exec(PowershellExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code) then
+  begin
+    Log('Could not start the install-manifest check.');
+    exit;
+  end;
+  if Code = 0 then
+  begin
+    Result := True;
+    exit;
+  end;
+  Log('Installed files do not match the manifest.');
+  if LoadStringFromFile(ResultPath, Text) then
+    LogTextLines(String(Text))
+  else
+    Log('The install-manifest check failed with exit code ' + IntToStr(Code) + '.');
+end;
+
+function ShippedManifestMatches: Boolean;
+begin
+  try
+    ExtractTemporaryFile('InstallManifest.txt');
+  except
+    Log('Could not extract the install manifest.');
+    Result := False;
+    exit;
+  end;
+  Result := ManifestMatches(ExpandConstant('{tmp}\InstallManifest.txt'));
+end;
+
+function InstalledManifestMatches: Boolean;
+var
+  ManifestPath: String;
+begin
+  ManifestPath := ExpandConstant('{app}\InstallManifest.txt');
+  if not FileExists(ManifestPath) then
+  begin
+    Result := False;
+    exit;
+  end;
+  Result := ManifestMatches(ManifestPath);
+end;
+
 function RecoverStaleBackup: Boolean;
 begin
   Result := True;
@@ -583,9 +687,9 @@ begin
     DiscardBackup;
     exit;
   end;
-  if BackupIsOlderThanInstalled then
+  if InstalledManifestMatches then
   begin
-    Log('Not restoring an upgrade backup older than the installed program. Removing that backup.');
+    Log('The installed files match the manifest. Removing the leftover upgrade backup.');
     DiscardBackup;
     exit;
   end;
@@ -738,7 +842,13 @@ begin
     InstallStarted := True;
   if CurStep = ssPostInstall then
   begin
-    { Drop only the backup this run made, before any further cleanup. }
+    // Abort is the same stop as a file that could not be replaced. Setup exits 5.
+    // The backup stays until this check passes, so a crash here leaves it for the next run.
+    if not ShippedManifestMatches then
+    begin
+      Log('The installed files were not committed. The previous program files will be put back.');
+      Abort;
+    end;
     if BackupCreated then
       DiscardBackup;
     InstallCompleted := True;
@@ -895,6 +1005,31 @@ begin
     Result := RunCheckNotRunning;
 end;
 
+function HexByte(const Value: Integer): String;
+const
+  Digits = '0123456789abcdef';
+begin
+  Result := Copy(Digits, ((Value shr 4) and $F) + 1, 1) + Copy(Digits, (Value and $F) + 1, 1);
+end;
+
+function NewGuidN: String;
+var
+  G: TInstallGuid;
+  Index: Integer;
+begin
+  if CoCreateGuid(G) <> 0 then
+  begin
+    Result := IntToStr(GetTickCount);
+    exit;
+  end;
+  Result := HexByte((G.D1 shr 24) and $FF) + HexByte((G.D1 shr 16) and $FF) +
+    HexByte((G.D1 shr 8) and $FF) + HexByte(G.D1 and $FF) +
+    HexByte(G.D2 shr 8) + HexByte(G.D2 and $FF) +
+    HexByte(G.D3 shr 8) + HexByte(G.D3 and $FF);
+  for Index := 0 to 7 do
+    Result := Result + HexByte(G.D4[Index]);
+end;
+
 procedure ShowRestoreFailedNotice;
 var
   LogPath, Message, Script: String;
@@ -916,7 +1051,7 @@ begin
     exit;
   end;
   // Not the setup temp directory: setup deletes that when it exits, and this notice must outlive setup.
-  Script := AddBackslash(OriginalUserTemp) + 'shellmason-restore-failed.ps1';
+  Script := AddBackslash(OriginalUserTemp) + 'shellmason-restore-failed-' + NewGuidN + '.ps1';
   if not SaveStringToFile(Script,
     'Add-Type -AssemblyName System.Windows.Forms' + #13#10 +
     '[System.Windows.Forms.MessageBox]::Show(' + PsQuote(Message) + ', ''Shellmason'')' + #13#10 +

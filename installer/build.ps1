@@ -64,6 +64,25 @@ $keepFile = Join-Path $PSScriptRoot "RuntimeKeep.txt"
 Set-Content -LiteralPath $keepFile -Value ($keepNames -join "`r`n") -Encoding ascii
 Write-Host "Wrote $($keepNames.Count) runtime keep names to $keepFile"
 
+# Every file the installer copies into {app}. InstallManifest.txt is copied too,
+# and setup compares that copy to this file, so the list does not include itself.
+$manifestLines = New-Object System.Collections.Generic.List[string]
+Get-ChildItem -LiteralPath $publish -Recurse -File | Sort-Object FullName | ForEach-Object {
+    $full = $_.FullName
+    $prefix = $publish.TrimEnd('\') + '\'
+    if (-not $full.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Publish file is outside the publish folder: $full"
+    }
+    $rel = $full.Substring($prefix.Length)
+    $hash = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLowerInvariant()
+    $manifestLines.Add("$hash  $rel")
+}
+if ($manifestLines.Count -lt 1) { throw "The publish folder has no files to install." }
+$manifestFile = Join-Path $PSScriptRoot "InstallManifest.txt"
+Set-Content -LiteralPath $manifestFile -Value ($manifestLines -join "`r`n") -Encoding ascii
+Copy-Item -LiteralPath $manifestFile -Destination (Join-Path $publish "InstallManifest.txt") -Force
+Write-Host "Wrote $($manifestLines.Count) install manifest lines to $manifestFile"
+
 $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
 if (-not (Test-Path $iscc)) {
     $iscc = Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe"
