@@ -51,16 +51,17 @@ function Uninstall-TestApp {
 }
 
 function Install-030 {
+    param([string[]] $ExtraArgs = @())
     if (Test-Path -LiteralPath $install) {
         Uninstall-TestApp
         if (Test-Path -LiteralPath $install) {
             Remove-Item -LiteralPath $install -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
-    Write-Host "Installing 0.3.0 to $install"
-    $old = Start-Process -FilePath $oldSetup -ArgumentList @(
+    Write-Host "Installing 0.3.0 to $install $($ExtraArgs -join ' ')"
+    $old = Start-Process -FilePath $oldSetup -ArgumentList (@(
         "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=$install"
-    ) -PassThru
+    ) + $ExtraArgs) -PassThru
     Wait-Setup $old "0.3.0 setup"
     if ($old.ExitCode -ne 0) { throw "0.3.0 setup exited $($old.ExitCode)." }
     $exe = Join-Path $install "PsGuiBuilder.exe"
@@ -201,6 +202,127 @@ function Stop-AppBeforeSetup {
     throw "PsGuiBuilder.exe was still running when setup was about to start."
 }
 
+function Invoke-OneBadUpgrade([string] $Label, [string[]] $InstallArgs, [bool] $RequireDesktop) {
+    Install-030 -ExtraArgs $InstallArgs
+    Stop-AppBeforeSetup
+    $exe = Join-Path $install "PsGuiBuilder.exe"
+    $before = @{}
+    Get-ChildItem -LiteralPath $install -Recurse -File | ForEach-Object {
+        $before[(RelativePath $install $_.FullName)] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+    }
+    $tempRoot = [System.IO.Path]::GetTempPath()
+    $tempBefore = @(Get-ChildItem -LiteralPath $tempRoot -Directory -Filter "is-*.tmp" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    $log = Join-Path $work "$Label.log"
+    $copied = Copy-SetupToUpdateFolder
+    Write-Host "$Label running $copied"
+    $upgrade = Start-Process -FilePath $copied -ArgumentList ($oldUpdaterArgs + @("/DIR=$install", "/LOG=$log")) -PassThru
+    Wait-Setup $upgrade $Label
+    Write-Host "$Label exit code $($upgrade.ExitCode)"
+    if ($upgrade.ExitCode -ne 5) {
+        if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Select-Object -Last 80 | ForEach-Object { Write-Host $_ } }
+        throw "$Label expected exit 5, got $($upgrade.ExitCode)."
+    }
+    $logText = Get-Content -LiteralPath $log -Raw
+    if ($logText -notmatch "The installed files are left as that previous version") {
+        throw "$Label log did not record the restored-version notice."
+    }
+    if ($logText -match "Removing the leftover upgrade backup") {
+        throw "$Label discarded a backup."
+    }
+    $backup = Join-Path $env:ProgramFiles "Shellmason.upgrade-backup\BACKUP.COMPLETE"
+    if (-not (Test-Path -LiteralPath $backup)) { throw "$Label backup marker is gone." }
+    Assert-Restored $before
+    $unins = Join-Path $install "unins000.exe"
+    if (-not $before.ContainsKey("unins000.dat") -or -not $before.ContainsKey("unins000.exe")) {
+        throw "0.3.0 did not have unins000.dat and unins000.exe to compare."
+    }
+    Write-Host "$Label unins000.dat and unins000.exe match the 0.3.0 copies."
+    $shell = New-Object -ComObject WScript.Shell
+    $lnk = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Shellmason\Shellmason.lnk"
+    if (-not (Test-Path -LiteralPath $lnk)) { throw "$Label Start menu shortcut is missing." }
+    $target = $shell.CreateShortcut($lnk).TargetPath
+    if ($target -ne $exe) { throw "$Label Start menu shortcut target '$target' is not $exe." }
+    Write-Host "$Label shortcut target $target"
+    $desktopDirs = @(
+        [Environment]::GetFolderPath("Desktop"),
+        (Join-Path $env:Public "Desktop")
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
+    $installPrefix = $install.TrimEnd('\') + '\'
+    $desktopHits = New-Object System.Collections.Generic.List[string]
+    foreach ($dir in $desktopDirs) {
+        foreach ($item in @(Get-ChildItem -LiteralPath $dir -Filter "*.lnk" -File -ErrorAction SilentlyContinue)) {
+            $deskTarget = $shell.CreateShortcut($item.FullName).TargetPath
+            $underInstall = $deskTarget.StartsWith($installPrefix, [System.StringComparison]::OrdinalIgnoreCase)
+            $named = ($item.Name -eq "Shellmason.lnk") -or ($item.Name -eq "PsGuiBuilder.lnk")
+            if (-not $underInstall -and -not $named) { continue }
+            if ($deskTarget -ne $exe) { throw "$Label desktop shortcut $($item.FullName) target '$deskTarget' is not $exe." }
+            $desktopHits.Add($item.FullName)
+            Write-Host "$Label desktop shortcut $($item.FullName) -> $deskTarget"
+        }
+    }
+    $publicDesktop = Join-Path $env:Public "Desktop\Shellmason.lnk"
+    if ($RequireDesktop) {
+        if (-not (Test-Path -LiteralPath $publicDesktop)) { throw "$Label did not find the 0.3.0 desktop shortcut at $publicDesktop." }
+        $publicTarget = $shell.CreateShortcut($publicDesktop).TargetPath
+        if ($publicTarget -ne $exe) { throw "$Label desktop shortcut target '$publicTarget' is not $exe." }
+        Write-Host "$Label required desktop shortcut $publicDesktop -> $publicTarget"
+    }
+    elseif ($desktopHits.Count -eq 0) {
+        Write-Host "$Label no desktop shortcut was created, and none is left pointing at the install folder."
+    }
+    $display = (Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{E4B7C2A1-9F30-4D6E-8A12-5C7B9E0D3F48}_is1").DisplayVersion
+    if ($display -ne "0.3.0") { throw "$Label DisplayVersion was '$display'." }
+    $tempAfter = @(Get-ChildItem -LiteralPath $tempRoot -Directory -Filter "is-*.tmp" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    $left = @($tempAfter | Where-Object { $tempBefore -notcontains $_ })
+    if ($left.Count -gt 0) { throw "$Label leftover setup temp folder: $($left -join ', ')" }
+    $window = Wait-MainWindow "PsGuiBuilder" $exe
+    if ($window.MainWindowTitle -ne "Shellmason") { throw "$Label title was '$($window.MainWindowTitle)'." }
+    Stop-Process -Id $window.Id -Force
+    Write-Host "$Label restored 0.3.0, kept the backup, and relaunched PsGuiBuilder."
+    if (-not (Test-Path -LiteralPath $unins)) { throw "$Label restored unins000.exe is missing." }
+    $removed = Start-Process -FilePath $unins -ArgumentList @("/VERYSILENT", "/NORESTART") -PassThru
+    Wait-Setup $removed "$Label uninstall"
+    if ($removed.ExitCode -ne 0) { throw "$Label restored uninstaller exited $($removed.ExitCode)." }
+    foreach ($name in @("PsGuiBuilder.exe", "Shellmason.exe")) {
+        $leftBehind = Join-Path $install $name
+        if (Test-Path -LiteralPath $leftBehind) { throw "$Label uninstall left $leftBehind." }
+    }
+    $deadline = (Get-Date).AddSeconds(15)
+    do {
+        $still = @(
+            foreach ($name in @("unins000.exe", "unins000.dat", "unins000.msg")) {
+                $path = Join-Path $install $name
+                if (Test-Path -LiteralPath $path) { $path }
+            }
+        )
+        $extra = @()
+        if (Test-Path -LiteralPath $install) {
+            $extra = @(Get-ChildItem -LiteralPath $install -Filter "unins000.*" -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+        }
+        $still = @($still + $extra | Select-Object -Unique)
+        if ($still.Count -eq 0) { break }
+        Start-Sleep -Seconds 1
+    } while ((Get-Date) -lt $deadline)
+    if ($still.Count -gt 0) { throw "$Label uninstall left $($still -join ', ')." }
+    $arpRoots = @(
+        "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+        "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
+    )
+    foreach ($arpRoot in $arpRoots) {
+        if (-not (Test-Path -LiteralPath $arpRoot)) { continue }
+        foreach ($item in @(Get-ChildItem -LiteralPath $arpRoot -ErrorAction SilentlyContinue)) {
+            $props = Get-ItemProperty -LiteralPath $item.PSPath
+            $name = [string]$props.DisplayName
+            $idMatch = $item.PSChildName -like "*E4B7C2A1-9F30-4D6E-8A12-5C7B9E0D3F48*"
+            $nameMatch = ($name -eq "Shellmason") -or ($name -like "Shellmason *") -or ($name -eq "PsGuiBuilder") -or ($name -like "PsGuiBuilder *")
+            if ($idMatch -or $nameMatch) {
+                throw "$Label ARP uninstall key remains: $($item.PSChildName) DisplayName=$name"
+            }
+        }
+    }
+    Write-Host "$Label uninstaller removed the restored 0.3.0 files, its unins000 files, and the ARP key."
+}
+
 function Invoke-BadManifest {
     $manifest = Join-Path $PSScriptRoot "InstallManifest.txt"
     $publishManifest = Join-Path $root "artifacts\publish\InstallManifest.txt"
@@ -227,101 +349,18 @@ function Invoke-BadManifest {
         $rootIss = ("$root").Replace('\', '/')
         & $iscc "/DAppVersion=$version" "/DPublishDir=$publishIss" "/DRepoRoot=$rootIss" (Join-Path $PSScriptRoot "Shellmason.iss")
         if ($LASTEXITCODE -ne 0) { throw "Could not rebuild setup with a bad manifest." }
+        $badDir = Join-Path $root "artifacts\bad-manifest"
+        New-Item -ItemType Directory -Force -Path $badDir | Out-Null
+        $badExe = Join-Path $badDir "Shellmason-Setup-$version-BADMANIFEST-TEST.exe"
+        Copy-Item -LiteralPath $setup -Destination $badExe -Force
+        $badHash = (Get-FileHash -LiteralPath $badExe -Algorithm SHA256).Hash.ToLowerInvariant()
+        $badLeaf = Split-Path -Leaf $badExe
+        $utf8Sum = New-Object System.Text.UTF8Encoding $false
+        [System.IO.File]::WriteAllText("$badExe.sha256", "$badHash  $badLeaf$([Environment]::NewLine)", $utf8Sum)
+        Write-Host "Saved bad-manifest test installer $badHash"
 
-        Install-030
-        Stop-AppBeforeSetup
-        $exe = Join-Path $install "PsGuiBuilder.exe"
-        $before = @{}
-        Get-ChildItem -LiteralPath $install -Recurse -File | ForEach-Object {
-            $before[(RelativePath $install $_.FullName)] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
-        }
-        $tempRoot = [System.IO.Path]::GetTempPath()
-        $tempBefore = @(Get-ChildItem -LiteralPath $tempRoot -Directory -Filter "is-*.tmp" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-        $log = Join-Path $work "bad-manifest.log"
-        $copied = Copy-SetupToUpdateFolder
-        Write-Host "bad-manifest running $copied"
-        $upgrade = Start-Process -FilePath $copied -ArgumentList ($oldUpdaterArgs + @("/DIR=$install", "/LOG=$log")) -PassThru
-        Wait-Setup $upgrade "bad-manifest"
-        Write-Host "bad-manifest exit code $($upgrade.ExitCode)"
-        if ($upgrade.ExitCode -ne 5) {
-            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Select-Object -Last 80 | ForEach-Object { Write-Host $_ } }
-            throw "bad-manifest expected exit 5, got $($upgrade.ExitCode)."
-        }
-        $logText = Get-Content -LiteralPath $log -Raw
-        if ($logText -notmatch "The installed files are left as that previous version") {
-            throw "bad-manifest log did not record the restored-version notice."
-        }
-        if ($logText -match "Removing the leftover upgrade backup") {
-            throw "bad-manifest discarded a backup."
-        }
-        $backup = Join-Path $env:ProgramFiles "Shellmason.upgrade-backup\BACKUP.COMPLETE"
-        if (-not (Test-Path -LiteralPath $backup)) { throw "bad-manifest backup marker is gone." }
-        Assert-Restored $before
-        $unins = Join-Path $install "unins000.exe"
-        if (-not $before.ContainsKey("unins000.dat") -or -not $before.ContainsKey("unins000.exe")) {
-            throw "0.3.0 did not have unins000.dat and unins000.exe to compare."
-        }
-        Write-Host "bad-manifest unins000.dat and unins000.exe match the 0.3.0 copies."
-        $shell = New-Object -ComObject WScript.Shell
-        $lnk = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Shellmason\Shellmason.lnk"
-        if (-not (Test-Path -LiteralPath $lnk)) { throw "Start menu shortcut is missing." }
-        $target = $shell.CreateShortcut($lnk).TargetPath
-        if ($target -ne $exe) { throw "Start menu shortcut target '$target' is not $exe." }
-        Write-Host "bad-manifest shortcut target $target"
-        $desktopDirs = @(
-            [Environment]::GetFolderPath("Desktop"),
-            (Join-Path $env:Public "Desktop")
-        ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
-        $desktopHits = New-Object System.Collections.Generic.List[string]
-        $installPrefix = $install.TrimEnd('\') + '\'
-        foreach ($dir in $desktopDirs) {
-            foreach ($item in @(Get-ChildItem -LiteralPath $dir -Filter "*.lnk" -File -ErrorAction SilentlyContinue)) {
-                $deskTarget = $shell.CreateShortcut($item.FullName).TargetPath
-                $underInstall = $deskTarget.StartsWith($installPrefix, [System.StringComparison]::OrdinalIgnoreCase)
-                $named = ($item.Name -eq "Shellmason.lnk") -or ($item.Name -eq "PsGuiBuilder.lnk")
-                if (-not $underInstall -and -not $named) { continue }
-                if ($deskTarget -ne $exe) { throw "Desktop shortcut $($item.FullName) target '$deskTarget' is not $exe." }
-                $desktopHits.Add($item.FullName)
-                Write-Host "bad-manifest desktop shortcut $($item.FullName) -> $deskTarget"
-            }
-        }
-        if ($desktopHits.Count -eq 0) {
-            Write-Host "bad-manifest no desktop shortcut was created, and none is left pointing at the install folder."
-        }
-        $display = (Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{E4B7C2A1-9F30-4D6E-8A12-5C7B9E0D3F48}_is1").DisplayVersion
-        if ($display -ne "0.3.0") { throw "DisplayVersion was '$display'." }
-        $tempAfter = @(Get-ChildItem -LiteralPath $tempRoot -Directory -Filter "is-*.tmp" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-        $left = @($tempAfter | Where-Object { $tempBefore -notcontains $_ })
-        if ($left.Count -gt 0) { throw "Leftover setup temp folder: $($left -join ', ')" }
-        $window = Wait-MainWindow "PsGuiBuilder" $exe
-        if ($window.MainWindowTitle -ne "Shellmason") { throw "bad-manifest title was '$($window.MainWindowTitle)'." }
-        Stop-Process -Id $window.Id -Force
-        Write-Host "bad-manifest restored 0.3.0, kept the backup, and relaunched PsGuiBuilder."
-        if (-not (Test-Path -LiteralPath $unins)) { throw "Restored unins000.exe is missing." }
-        $removed = Start-Process -FilePath $unins -ArgumentList @("/VERYSILENT", "/NORESTART") -PassThru
-        Wait-Setup $removed "bad-manifest uninstall"
-        if ($removed.ExitCode -ne 0) { throw "Restored uninstaller exited $($removed.ExitCode)." }
-        foreach ($name in @("PsGuiBuilder.exe", "Shellmason.exe")) {
-            $leftBehind = Join-Path $install $name
-            if (Test-Path -LiteralPath $leftBehind) { throw "Uninstall left $leftBehind." }
-        }
-        $deadline = (Get-Date).AddSeconds(15)
-        do {
-            $still = @(
-                foreach ($name in @("unins000.exe", "unins000.dat")) {
-                    $path = Join-Path $install $name
-                    if (Test-Path -LiteralPath $path) { $path }
-                }
-            )
-            if ($still.Count -eq 0) { break }
-            Start-Sleep -Seconds 1
-        } while ((Get-Date) -lt $deadline)
-        if ($still.Count -eq 0) {
-            Write-Host "bad-manifest uninstaller removed the restored 0.3.0 files, including itself."
-        }
-        else {
-            Write-Host "bad-manifest uninstaller removed the program and exited 0. It left its own files: $($still -join ', ')."
-        }
+        Invoke-OneBadUpgrade "bad-manifest" @() $false
+        Invoke-OneBadUpgrade "bad-manifest-desktop" @("/TASKS=desktopicon") $true
     }
     finally {
         [System.IO.File]::WriteAllBytes($manifest, $savedManifest)

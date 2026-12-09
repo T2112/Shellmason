@@ -380,7 +380,10 @@ public class RepositoryPresentationTests
         var ci = Read(".github/workflows/ci.yml").Replace("\r\n", "\n", StringComparison.Ordinal);
         var cleanup = Read(".github/workflows/cleanup-artifacts.yml").Replace("\r\n", "\n", StringComparison.Ordinal);
         Assert.True(Count(ci, "uses: actions/upload-artifact@") > 0);
-        Assert.Equal(Count(ci, "uses: actions/upload-artifact@"), Count(ci, "retention-days: 7"));
+        Assert.Equal(1, Count(ci, "retention-days: 7"));
+        Assert.Equal(1, Count(ci, "retention-days: 3"));
+        Assert.Contains("name: Shellmason-Setup-BADMANIFEST-TEST", ci, StringComparison.Ordinal);
+        Assert.Equal(Count(ci, "uses: actions/upload-artifact@"), Count(ci, "retention-days:"));
         Assert.Contains("permissions:\n  actions: write\n", cleanup, StringComparison.Ordinal);
         Assert.DoesNotContain("contents:", cleanup, StringComparison.Ordinal);
         Assert.DoesNotContain("pull-requests:", cleanup, StringComparison.Ordinal);
