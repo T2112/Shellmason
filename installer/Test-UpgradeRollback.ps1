@@ -111,11 +111,7 @@ function Select-FileToLock {
         Test-Path -LiteralPath (Join-Path $publish $rel)
     })
     if ($shared.Count -eq 0) { throw "No file from 0.3.0 is also in the new publish folder." }
-    $dll = $shared | Where-Object { $_.Name -eq "coreclr.dll" } | Select-Object -First 1
-    if ($null -eq $dll) {
-        $dll = $shared | Where-Object { $_.Extension -eq ".dll" } | Sort-Object Name | Select-Object -Last 1
-    }
-    if ($null -ne $dll) { return $dll }
+    # A locked coreclr.dll did not stop the copy. The last shared file does.
     return $shared | Sort-Object Name | Select-Object -Last 1
 }
 
