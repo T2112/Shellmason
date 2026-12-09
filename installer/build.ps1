@@ -79,7 +79,8 @@ Get-ChildItem -LiteralPath $publish -Recurse -File | Sort-Object FullName | ForE
 }
 if ($manifestLines.Count -lt 1) { throw "The publish folder has no files to install." }
 $manifestFile = Join-Path $PSScriptRoot "InstallManifest.txt"
-Set-Content -LiteralPath $manifestFile -Value ($manifestLines -join "`r`n") -Encoding ascii
+$utf8 = New-Object System.Text.UTF8Encoding $false
+[System.IO.File]::WriteAllLines($manifestFile, $manifestLines.ToArray(), $utf8)
 Copy-Item -LiteralPath $manifestFile -Destination (Join-Path $publish "InstallManifest.txt") -Force
 Write-Host "Wrote $($manifestLines.Count) install manifest lines to $manifestFile"
 Write-Host "Manifest sample: $($manifestLines[0])"

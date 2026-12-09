@@ -37,6 +37,8 @@ public class ChangelogTests
         Assert.Contains("Users or Authenticated Users can create files in Program Files", release, StringComparison.Ordinal);
         Assert.Contains("matches the manifest shipped with setup", release, StringComparison.Ordinal);
         Assert.Contains("exits with code 5, the same code as a copy that was aborted", release, StringComparison.Ordinal);
+        Assert.Contains("points the shortcuts at the restored program", release, StringComparison.Ordinal);
+        Assert.Contains("Reinstall Shellmason from the setup file by hand.", release, StringComparison.Ordinal);
         Assert.Contains("If the backup folder cannot be removed", release, StringComparison.Ordinal);
         Assert.Contains("Shortcuts and the uninstall registry entry are not in the backup.", release, StringComparison.Ordinal);
         Assert.Contains("shown only when this run closed the program", release, StringComparison.Ordinal);

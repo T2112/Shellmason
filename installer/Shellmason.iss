@@ -114,20 +114,7 @@ var
   OriginalUserTempRead: Boolean;
   OriginalUserTempPath: String;
   VerificationFailed: Boolean;
-
-type
-  TInstallGuid = record
-    D1: LongWord;
-    D2: Word;
-    D3: Word;
-    D4: array[0..7] of Byte;
-  end;
-
-function CoCreateGuid(var Guid: TInstallGuid): Cardinal;
-  external 'CoCreateGuid@ole32.dll stdcall';
-
-procedure HaltWithCode(Code: Integer);
-  external 'ExitProcess@kernel32.dll stdcall';
+  ManifestCheckFailed: Boolean;
 
 function PowershellExe: String;
 begin
@@ -199,7 +186,10 @@ begin
   NeedsRestart := False;
   if not RecoverStaleBackup then
   begin
-    Result := 'Could not restore the program files from the previous upgrade. Setup stopped so the installed files are left as they are.';
+    if ManifestCheckFailed then
+      Result := 'Shellmason could not run the install check. Reinstall Shellmason from the setup file by hand. Setup did not change the installed files.'
+    else
+      Result := 'Could not restore the program files from the previous upgrade. Setup stopped so the installed files are left as they are.';
     exit;
   end;
   AppDir := ExpandConstant('{app}');
@@ -282,7 +272,26 @@ end;
 
 function ShouldOfferLaunch: Boolean;
 begin
-  Result := ClosedRunningApps;
+  Result := ClosedRunningApps and (not VerificationFailed) and (not ManifestCheckFailed);
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID <> wpFinished then
+    exit;
+  if not (VerificationFailed or ManifestCheckFailed) then
+    exit;
+  try
+    if ManifestCheckFailed then
+      WizardForm.FinishedLabel.Caption :=
+        'Shellmason could not run the install check. Reinstall from the setup file by hand.'
+    else
+      WizardForm.FinishedLabel.Caption :=
+        'The new files did not match. The previous version was put back.';
+    WizardForm.YesRadio.Checked := False;
+    WizardForm.NoRadio.Checked := True;
+  except
+  end;
 end;
 
 procedure DeleteOldProgramFiles;
@@ -639,12 +648,21 @@ begin
     ' -ResultPath ' + QuoteArg(ResultPath);
   if not Exec(PowershellExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code) then
   begin
-    Log('Could not start the install-manifest check.');
+    ManifestCheckFailed := True;
+    Log('Shellmason could not run the install check. PowerShell could not start Test-InstallManifest.ps1. The installed copy may not run. Reinstall Shellmason from the setup file by hand.');
     exit;
   end;
   if Code = 0 then
   begin
+    Log('Installed files match the manifest.');
     Result := True;
+    exit;
+  end;
+  if LoadStringFromFile(ResultPath, Text) and (Pos('check error:', String(Text)) > 0) then
+  begin
+    ManifestCheckFailed := True;
+    LogTextLines(String(Text));
+    Log('Shellmason could not run the install check. PowerShell could not finish Test-InstallManifest.ps1. The installed copy may not run. Reinstall Shellmason from the setup file by hand.');
     exit;
   end;
   Log('Installed files do not match the manifest.');
@@ -695,6 +713,12 @@ begin
   begin
     Log('The installed files match the manifest. Removing the leftover upgrade backup.');
     DiscardBackup;
+    exit;
+  end;
+  if ManifestCheckFailed then
+  begin
+    Log('The install check did not run, so the leftover backup was left in place.');
+    Result := False;
     exit;
   end;
   Log('A previous upgrade stopped after backing up the program. Restoring that backup before this run continues.');
@@ -846,24 +870,29 @@ begin
     InstallStarted := True;
   if CurStep = ssPostInstall then
   begin
-    // Abort is the same stop as a file that could not be replaced. Setup exits 5.
-    // The backup stays until this check passes, so a crash here leaves it for the next run.
+    // A mismatch is finished in DeinitializeSetup. Aborting here is after commit:
+    // Inno would still show Finish and exit 0, and ExitProcess would leave its temp folder.
     if not ShippedManifestMatches then
     begin
-      Log('The installed files were not committed. The previous program files will be put back.');
-      VerificationFailed := True;
-      Abort;
+      if not ManifestCheckFailed then
+      begin
+        VerificationFailed := True;
+        Log('The new files did not match the manifest, so the previous program will be put back. The installed files are left as that previous version.');
+      end;
+    end
+    else
+    begin
+      if BackupCreated then
+        DiscardBackup;
+      InstallCompleted := True;
+      DeleteOldProgramFiles;
+      RemoveRuntimeNotInPublish;
+      ForEachTaskbarPin(
+        ExpandConstant('{app}\PsGuiBuilder.exe'),
+        ExpandConstant('{app}\Shellmason.exe'),
+        False);
+      SeedUserCommandTree();
     end;
-    if BackupCreated then
-      DiscardBackup;
-    InstallCompleted := True;
-    DeleteOldProgramFiles;
-    RemoveRuntimeNotInPublish;
-    ForEachTaskbarPin(
-      ExpandConstant('{app}\PsGuiBuilder.exe'),
-      ExpandConstant('{app}\Shellmason.exe'),
-      False);
-    SeedUserCommandTree();
   end;
 end;
 
@@ -1010,51 +1039,103 @@ begin
     Result := RunCheckNotRunning;
 end;
 
-function HexByte(const Value: Integer): String;
+procedure RepairOneShortcut(const LnkPath: String);
+var
+  Shell, Link: Variant;
+  Target, Name, Wanted: String;
 begin
-  Result := Copy('0123456789abcdef', ((Value shr 4) and $F) + 1, 1) +
-    Copy('0123456789abcdef', (Value and $F) + 1, 1);
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Link := Shell.CreateShortcut(LnkPath);
+    Target := Link.TargetPath;
+    Name := ExtractFileName(Target);
+    if (CompareText(Name, 'Shellmason.exe') <> 0) and (CompareText(Name, 'PsGuiBuilder.exe') <> 0) then
+      exit;
+    if CompareText(ExtractFileDir(Target), ExpandConstant('{app}')) <> 0 then
+      exit;
+    if FileExists(ExpandConstant('{app}\Shellmason.exe')) then
+      Wanted := ExpandConstant('{app}\Shellmason.exe')
+    else if FileExists(ExpandConstant('{app}\PsGuiBuilder.exe')) then
+      Wanted := ExpandConstant('{app}\PsGuiBuilder.exe')
+    else
+    begin
+      DeleteFile(LnkPath);
+      Log('Removed a shortcut whose program is gone: ' + LnkPath);
+      exit;
+    end;
+    if CompareText(Target, Wanted) = 0 then
+      exit;
+    Link.TargetPath := Wanted;
+    Link.WorkingDirectory := ExpandConstant('{app}');
+    Link.IconLocation := Wanted;
+    Link.Save;
+    Log('Pointed a shortcut at the restored program: ' + LnkPath);
+  except
+    Log('Could not repair shortcut ' + LnkPath);
+  end;
 end;
 
-function NewGuidN: String;
+procedure RepairShortcutsIn(const Dir: String);
 var
-  G: TInstallGuid;
+  Found: TFindRec;
 begin
-  if CoCreateGuid(G) <> 0 then
+  if not DirExists(Dir) then
+    exit;
+  if not FindFirst(Dir + '\*.lnk', Found) then
+    exit;
+  try
+    repeat
+      RepairOneShortcut(Dir + '\' + Found.Name);
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+procedure RepairRestoredShortcuts;
+begin
+  RepairShortcutsIn(ExpandConstant('{group}'));
+  RepairShortcutsIn(ExpandConstant('{autodesktop}'));
+  RepairShortcutsIn(ExpandConstant('{userdesktop}'));
+end;
+
+procedure RestoreDisplayVersion;
+var
+  Version: String;
+begin
+  Version := BackupRecordedVersion;
+  if Version = '' then
   begin
-    Result := 'fallback';
+    Log('The backup did not record a version, so Programs and Features was left unchanged.');
     exit;
   end;
-  Result := HexByte((G.D1 shr 24) and $FF) + HexByte((G.D1 shr 16) and $FF) +
-    HexByte((G.D1 shr 8) and $FF) + HexByte(G.D1 and $FF) +
-    HexByte(G.D2 shr 8) + HexByte(G.D2 and $FF) +
-    HexByte(G.D3 shr 8) + HexByte(G.D3 and $FF) +
-    HexByte(G.D4[0]) + HexByte(G.D4[1]) + HexByte(G.D4[2]) + HexByte(G.D4[3]) +
-    HexByte(G.D4[4]) + HexByte(G.D4[5]) + HexByte(G.D4[6]) + HexByte(G.D4[7]);
+  if RegWriteStringValue(HKLM,
+    'Software\Microsoft\Windows\CurrentVersion\Uninstall\{E4B7C2A1-9F30-4D6E-8A12-5C7B9E0D3F48}_is1',
+    'DisplayVersion', Version) then
+    Log('Set the installed version back to ' + Version + '.')
+  else
+    Log('Could not set the installed version back to ' + Version + '.');
 end;
 
-procedure ShowRestoreFailedNotice;
+function NoticeScriptPath: String;
+begin
+  // The setup temp folder name is already unique. The script must not live in that folder.
+  Result := AddBackslash(OriginalUserTemp) + 'shellmason-restore-failed-' +
+    ExtractFileName(RemoveBackslash(ExpandConstant('{tmp}'))) + '.ps1';
+end;
+
+procedure ShowNotice(const Message: String);
 var
-  LogPath, Message, Script: String;
+  Script: String;
   Code: Integer;
 begin
-  LogPath := '';
-  try
-    LogPath := ExpandConstant('{log}');
-  except
-    LogPath := '';
-  end;
-  Message := 'Shellmason could not put the previous program files back. The installed copy may not run.';
-  if LogPath <> '' then
-    Message := Message + ' Details are in ' + LogPath + '.';
-  Message := Message + ' The backup is still at ' + BackupRoot + '.';
+  Log(Message);
   if not WizardSilent then
-  begin
     MsgBox(Message, mbError, MB_OK);
-    exit;
-  end;
+  // Silent setup has no wizard. Interactive setup already closed the finish page,
+  // so both modes also get a window that stays up after setup exits.
   // Not the setup temp directory: setup deletes that when it exits, and this notice must outlive setup.
-  Script := AddBackslash(OriginalUserTemp) + 'shellmason-restore-failed-' + NewGuidN + '.ps1';
+  Script := NoticeScriptPath;
   if not SaveStringToFile(Script,
     'Add-Type -AssemblyName System.Windows.Forms' + #13#10 +
     '[System.Windows.Forms.MessageBox]::Show(' + PsQuote(Message) + ', ''Shellmason'')' + #13#10 +
@@ -1082,7 +1163,7 @@ begin
   if RestoreFailed then
   begin
     Log('The previous program was not started because the installed files could not be restored.');
-    ShowRestoreFailedNotice;
+    ShowNotice('Shellmason could not put the previous program files back. The installed copy may not run. The backup is still at ' + BackupRoot + '.');
     exit;
   end;
   // The in-app update quits before UAC, so the first list often sees nothing.
@@ -1135,21 +1216,48 @@ procedure DeinitializeSetup;
 begin
   if InstallStarted and (not InstallCompleted) and BackupCreated then
   begin
-    Log('Installation did not finish. Restoring the previous program files.');
-    if RestoreBackup then
-      DiscardBackup
+    if ManifestCheckFailed then
+      Log('The install check did not run, so the new files were left as they are. The backup was left in place.')
     else
-      RestoreFailed := True;
+    begin
+      Log('Installation did not finish. Restoring the previous program files.');
+      if RestoreBackup then
+      begin
+        if VerificationFailed then
+        begin
+          Log('The new files did not match the manifest, so the previous program was put back. The installed files are left as that previous version. The backup was left in place.');
+          RepairRestoredShortcuts;
+          RestoreDisplayVersion;
+        end
+        else
+          DiscardBackup;
+      end
+      else
+        RestoreFailed := True;
+    end;
   end
   else if BackupCreated and InstallCompleted then
     DiscardBackup;
+  if ManifestCheckFailed then
+  begin
+    ShowNotice('Shellmason could not run the install check. PowerShell could not run Test-InstallManifest.ps1. The installed copy may not run. Reinstall Shellmason from the setup file by hand. The backup is still at ' + BackupRoot + '.');
+    exit;
+  end;
   if InstallCompleted then
   begin
-    if WizardSilent and RelaunchRequested then
+    if WizardSilent and RelaunchRequested and (not VerificationFailed) then
       LaunchAfterSilentSuccess;
     exit;
   end;
+  if VerificationFailed and (not RestoreFailed) then
+    ShowNotice('The new files did not match the manifest, so the previous program was put back. The installed files are left as that previous version.');
   RelaunchExistingApp;
-  if VerificationFailed then
-    HaltWithCode(5);
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  if VerificationFailed or ManifestCheckFailed then
+    Result := 5
+  else
+    Result := 0;
 end;

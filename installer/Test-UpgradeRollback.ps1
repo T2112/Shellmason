@@ -7,6 +7,12 @@
 # has to be Shellmason. A second run copies setup into %TEMP%\Shellmason-update-<guid>,
 # uses the 0.3.0 updater arguments, and kills the program before setup starts,
 # the way that updater quits. It requires a relaunch after an abort and after success.
+# -Case Mismatch rebuilds setup with one bad manifest hash and requires a full restore.
+
+param(
+    [ValidateSet("All", "Rollback", "Mismatch")]
+    [string] $Case = "All"
+)
 
 $ErrorActionPreference = "Stop"
 
@@ -195,9 +201,94 @@ function Stop-AppBeforeSetup {
     throw "PsGuiBuilder.exe was still running when setup was about to start."
 }
 
+function Invoke-BadManifest {
+    $manifest = Join-Path $PSScriptRoot "InstallManifest.txt"
+    $publishManifest = Join-Path $root "artifacts\publish\InstallManifest.txt"
+    if (-not (Test-Path -LiteralPath $manifest)) { throw "InstallManifest.txt was not written." }
+    $savedManifest = [System.IO.File]::ReadAllBytes($manifest)
+    $savedSetup = Join-Path $work "good-setup.exe"
+    $savedSum = Join-Path $work "good-setup.sha256"
+    Copy-Item -LiteralPath $setup -Destination $savedSetup -Force
+    Copy-Item -LiteralPath "$setup.sha256" -Destination $savedSum -Force
+    $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+    if (-not (Test-Path -LiteralPath $iscc)) {
+        $iscc = Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe"
+    }
+    if (-not (Test-Path -LiteralPath $iscc)) { throw "ISCC.exe was not found." }
+    try {
+        $text = [System.IO.File]::ReadAllText($manifest)
+        if ($text.Length -lt 2 -or $text[0] -notmatch '[0-9a-f]') { throw "Manifest does not start with a hash." }
+        $flipped = $(if ($text[0] -eq '0') { '1' } else { '0' })
+        $bad = $flipped + $text.Substring(1)
+        $utf8 = New-Object System.Text.UTF8Encoding $false
+        [System.IO.File]::WriteAllText($manifest, $bad, $utf8)
+        Copy-Item -LiteralPath $manifest -Destination $publishManifest -Force
+        $publishIss = ((Resolve-Path (Join-Path $root "artifacts\publish")).Path).Replace('\', '/')
+        $rootIss = ("$root").Replace('\', '/')
+        & $iscc "/DAppVersion=$version" "/DPublishDir=$publishIss" "/DRepoRoot=$rootIss" (Join-Path $PSScriptRoot "Shellmason.iss")
+        if ($LASTEXITCODE -ne 0) { throw "Could not rebuild setup with a bad manifest." }
+
+        Install-030
+        Stop-AppBeforeSetup
+        $exe = Join-Path $install "PsGuiBuilder.exe"
+        $before = @{}
+        Get-ChildItem -LiteralPath $install -Recurse -File | ForEach-Object {
+            $before[(RelativePath $install $_.FullName)] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+        }
+        $tempRoot = [System.IO.Path]::GetTempPath()
+        $tempBefore = @(Get-ChildItem -LiteralPath $tempRoot -Directory -Filter "is-*.tmp" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+        $log = Join-Path $work "bad-manifest.log"
+        $copied = Copy-SetupToUpdateFolder
+        Write-Host "bad-manifest running $copied"
+        $upgrade = Start-Process -FilePath $copied -ArgumentList ($oldUpdaterArgs + @("/DIR=$install", "/LOG=$log")) -PassThru
+        Wait-Setup $upgrade "bad-manifest"
+        Write-Host "bad-manifest exit code $($upgrade.ExitCode)"
+        if ($upgrade.ExitCode -ne 5) {
+            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Select-Object -Last 80 | ForEach-Object { Write-Host $_ } }
+            throw "bad-manifest expected exit 5, got $($upgrade.ExitCode)."
+        }
+        $logText = Get-Content -LiteralPath $log -Raw
+        if ($logText -notmatch "The installed files are left as that previous version") {
+            throw "bad-manifest log did not record the restored-version notice."
+        }
+        if ($logText -match "Removing the leftover upgrade backup") {
+            throw "bad-manifest discarded a backup."
+        }
+        $backup = Join-Path $env:ProgramFiles "Shellmason.upgrade-backup\BACKUP.COMPLETE"
+        if (-not (Test-Path -LiteralPath $backup)) { throw "bad-manifest backup marker is gone." }
+        Assert-Restored $before
+        $shell = New-Object -ComObject WScript.Shell
+        $lnk = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Shellmason\Shellmason.lnk"
+        if (-not (Test-Path -LiteralPath $lnk)) { throw "Start menu shortcut is missing." }
+        $target = $shell.CreateShortcut($lnk).TargetPath
+        if (-not (Test-Path -LiteralPath $target)) { throw "Shortcut target does not exist: $target" }
+        Write-Host "bad-manifest shortcut target $target"
+        $display = (Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{E4B7C2A1-9F30-4D6E-8A12-5C7B9E0D3F48}_is1").DisplayVersion
+        if ($display -ne "0.3.0") { throw "DisplayVersion was '$display'." }
+        $tempAfter = @(Get-ChildItem -LiteralPath $tempRoot -Directory -Filter "is-*.tmp" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+        $left = @($tempAfter | Where-Object { $tempBefore -notcontains $_ })
+        if ($left.Count -gt 0) { throw "Leftover setup temp folder: $($left -join ', ')" }
+        $window = Wait-MainWindow "PsGuiBuilder" $exe
+        if ($window.MainWindowTitle -ne "Shellmason") { throw "bad-manifest title was '$($window.MainWindowTitle)'." }
+        Stop-Process -Id $window.Id -Force
+        Write-Host "bad-manifest restored 0.3.0, kept the backup, and relaunched PsGuiBuilder."
+    }
+    finally {
+        [System.IO.File]::WriteAllBytes($manifest, $savedManifest)
+        if (Test-Path -LiteralPath $publishManifest) {
+            Copy-Item -LiteralPath $manifest -Destination $publishManifest -Force
+        }
+        if (Test-Path -LiteralPath $savedSetup) {
+            Copy-Item -LiteralPath $savedSetup -Destination $setup -Force
+            Copy-Item -LiteralPath $savedSum -Destination "$setup.sha256" -Force
+        }
+    }
+}
+
 $oldUpdaterArgs = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CLOSEAPPLICATIONS")
 
 try {
+    if ($Case -ne "Mismatch") {
     Invoke-FailedUpgrade "relaunch-flag" @(
         "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CLOSEAPPLICATIONS", "/RELAUNCH"
     ) "PsGuiBuilder.exe"
@@ -357,6 +448,10 @@ try {
                 Stop-Process -Id $item.Process.Id -Force -ErrorAction SilentlyContinue
             }
         }
+    }
+    }
+    if ($Case -ne "Rollback") {
+        Invoke-BadManifest
     }
 }
 finally {
