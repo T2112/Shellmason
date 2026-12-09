@@ -82,6 +82,7 @@ $manifestFile = Join-Path $PSScriptRoot "InstallManifest.txt"
 Set-Content -LiteralPath $manifestFile -Value ($manifestLines -join "`r`n") -Encoding ascii
 Copy-Item -LiteralPath $manifestFile -Destination (Join-Path $publish "InstallManifest.txt") -Force
 Write-Host "Wrote $($manifestLines.Count) install manifest lines to $manifestFile"
+Write-Host "Manifest sample: $($manifestLines[0])"
 
 $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
 if (-not (Test-Path $iscc)) {

@@ -266,7 +266,10 @@ try {
         throw "old-updater-success expected exit 0, got $($upgrade.ExitCode)."
     }
     $newExe = Join-Path $install "Shellmason.exe"
-    if (-not (Test-Path -LiteralPath $newExe)) { throw "Successful upgrade did not install Shellmason.exe." }
+    if (-not (Test-Path -LiteralPath $newExe)) {
+        if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Select-Object -Last 120 | ForEach-Object { Write-Host $_ } }
+        throw "Successful upgrade did not install Shellmason.exe."
+    }
     $window = Wait-MainWindow "Shellmason" $newExe
     if ($window.MainWindowTitle -ne "Shellmason") { throw "old-updater-success title was '$($window.MainWindowTitle)'." }
     $extra = @(Get-Process -Name "Shellmason" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $newExe -and $_.Id -ne $window.Id })

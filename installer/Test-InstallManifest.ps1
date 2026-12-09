@@ -19,17 +19,27 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+
+trap {
+    Set-Content -LiteralPath $ResultPath -Value ("check error: " + $_.Exception.Message) -Encoding ascii
+    exit 1
+}
 
 $expected = @{}
 foreach ($line in @(Get-Content -LiteralPath $ManifestPath)) {
+    $line = $line.Trim()
     if ($line -match '^([0-9a-f]{64})  (.+)$') {
-        $expected[$Matches[2]] = $Matches[1]
+        $expected[$Matches[2].Trim()] = $Matches[1]
     }
 }
 
 $problems = New-Object System.Collections.Generic.List[string]
 if ($expected.Count -lt 1) {
-    $problems.Add("manifest was empty")
+    $sample = ""
+    $first = @(Get-Content -LiteralPath $ManifestPath -TotalCount 1)
+    if ($first.Count -gt 0) { $sample = $first[0] }
+    $problems.Add("manifest was empty. first line: [$sample]")
 }
 
 foreach ($rel in ($expected.Keys | Sort-Object)) {

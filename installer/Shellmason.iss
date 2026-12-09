@@ -113,6 +113,7 @@ var
   RestoreFailed: Boolean;
   OriginalUserTempRead: Boolean;
   OriginalUserTempPath: String;
+  VerificationFailed: Boolean;
 
 type
   TInstallGuid = record
@@ -124,6 +125,9 @@ type
 
 function CoCreateGuid(var Guid: TInstallGuid): Cardinal;
   external 'CoCreateGuid@ole32.dll stdcall';
+
+procedure HaltWithCode(Code: Integer);
+  external 'ExitProcess@kernel32.dll stdcall';
 
 function PowershellExe: String;
 begin
@@ -847,6 +851,7 @@ begin
     if not ShippedManifestMatches then
     begin
       Log('The installed files were not committed. The previous program files will be put back.');
+      VerificationFailed := True;
       Abort;
     end;
     if BackupCreated then
@@ -1145,4 +1150,6 @@ begin
     exit;
   end;
   RelaunchExistingApp;
+  if VerificationFailed then
+    HaltWithCode(5);
 end;
