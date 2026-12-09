@@ -203,6 +203,10 @@ function Stop-AppBeforeSetup {
 }
 
 function Invoke-OneBadUpgrade([string] $Label, [string[]] $InstallArgs, [bool] $RequireDesktop) {
+    $staleBackup = Join-Path $env:ProgramFiles "Shellmason.upgrade-backup"
+    if (Test-Path -LiteralPath $staleBackup) {
+        Remove-Item -LiteralPath $staleBackup -Recurse -Force
+    }
     Install-030 -ExtraArgs $InstallArgs
     Stop-AppBeforeSetup
     $exe = Join-Path $install "PsGuiBuilder.exe"
