@@ -84,6 +84,7 @@ If a command needs a module that is not installed, Shellmason says what it will 
 - In-process runs use Microsoft.PowerShell.SDK 7.4.
 - The installer is Inno Setup 6. It packages a self-contained win-x64 publish, so the machine does not need a separate .NET runtime.
 - GitHub Actions builds, tests, and creates the installer on Windows. A second job runs the core tests on Linux.
+- Workflow artifacts are kept for 7 days. [`.github/workflows/cleanup-artifacts.yml`](.github/workflows/cleanup-artifacts.yml) deletes older workflow-run artifacts every Monday, or when run by hand. It does not delete releases, tags, caches, workflow runs, or logs.
 
 ## Architecture
 

@@ -41,6 +41,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Shellmason-Setup
+          retention-days: 7
           path: |
             artifacts/Shellmason-Setup-*.exe
             artifacts/Shellmason-Setup-*.exe.sha256
