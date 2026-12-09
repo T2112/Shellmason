@@ -2,10 +2,11 @@
 
 Versions follow the `VERSION` file. A `v*` tag on that version publishes the GitHub Release. Each section is what shipped in that version.
 
-## Unreleased
+## 0.5.1
 
 - Projects, folders, assembly names, and C# namespaces are Shellmason. The elevated helper is `Shellmason.ElevatedHost.exe`, started from `elevated-host`. A command lookup sets `SHELLMASON_COMMAND` only for that probe.
-- An upgrade keeps the installer id and the folder already in use. It deletes `PsGuiBuilder.exe`, `PsGuiBuilder.dll`, `PsGuiBuilder.deps.json`, `PsGuiBuilder.runtimeconfig.json`, `PsGuiBuilder.Core.dll`, `PsGuiBuilder.PowerShell.dll`, and `PsGuiBuilder.ElevatedHost.exe` with its dll, deps, and runtimeconfig, including `PsGuiBuilder.Core.dll` under `elevated-host`. `PsGuiBuilder.installed` is still the marker beside the executable. JSON in `%APPDATA%\PsGuiBuilder` is still copied when the Shellmason copy is missing. `PSGUIBUILDER_SHELL` is still read when `SHELLMASON_SHELL` is not set. The release file stays `Shellmason-Setup-<version>.exe` with a `.sha256` beside it.
+- The installer id is unchanged, so an upgrade updates the existing uninstall entry and does not add a second one. It stays in the folder already in use. A 0.3.0 copy at `C:\Program Files\PsGuiBuilder` stays there, and a copy already in `C:\Program Files\Shellmason` stays there. A new install uses `C:\Program Files\Shellmason`. The directory page is not shown when a previous install is found, so the wizard cannot create a second copy. The in-app updater does not pass a directory, so a silent update uses that same folder.
+- In that folder it deletes `PsGuiBuilder.exe`, `PsGuiBuilder.dll`, `PsGuiBuilder.deps.json`, `PsGuiBuilder.runtimeconfig.json`, `PsGuiBuilder.Core.dll`, `PsGuiBuilder.PowerShell.dll`, and `PsGuiBuilder.ElevatedHost.exe` with its dll, deps, and runtimeconfig, including `PsGuiBuilder.Core.dll` under `elevated-host`. The Start menu and desktop shortcuts point at `Shellmason.exe` there. `PsGuiBuilder.installed` is still the marker beside the executable. JSON in `%APPDATA%\PsGuiBuilder` is still copied when the Shellmason copy is missing. `PSGUIBUILDER_SHELL` is still read when `SHELLMASON_SHELL` is not set. The release file stays `Shellmason-Setup-<version>.exe` with a `.sha256` beside it.
 
 ## 0.5.0
 

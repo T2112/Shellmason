@@ -17,33 +17,43 @@ public class ChangelogTests
     {
         var changelog = ChangelogText();
         var version = File.ReadAllText(Path.Combine(Path.GetDirectoryName(Repo.CommandTreePath())!, "VERSION")).Trim();
-        Assert.Equal("0.5.0", version);
+        Assert.Equal("0.5.1", version);
+        Assert.DoesNotContain("## Unreleased", changelog, StringComparison.Ordinal);
         var release = Changelog.Section(changelog, version);
         Assert.NotNull(release);
-        Assert.Contains("fail closed", release, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("The installers are not code-signed.", release, StringComparison.Ordinal);
-        Assert.Contains("proves the download is intact, not who made it", release, StringComparison.Ordinal);
-        Assert.Contains("still have the old updater", release, StringComparison.Ordinal);
-        Assert.Contains("checksum protection starts working only after they install 0.5.0", release, StringComparison.Ordinal);
-        Assert.Contains("through the old updater or a manual install", release, StringComparison.Ordinal);
-        Assert.Contains("`SHELLMASON_SHELL`", release, StringComparison.Ordinal);
+        Assert.Contains("Shellmason.ElevatedHost.exe", release, StringComparison.Ordinal);
+        Assert.Contains("C:\\Program Files\\PsGuiBuilder", release, StringComparison.Ordinal);
+        Assert.Contains("does not add a second one", release, StringComparison.Ordinal);
+        Assert.Contains("PsGuiBuilder.ElevatedHost.exe", release, StringComparison.Ordinal);
+        Assert.Contains("PsGuiBuilder.installed", release, StringComparison.Ordinal);
+        Assert.Contains("%APPDATA%\\PsGuiBuilder", release, StringComparison.Ordinal);
         Assert.Contains("`PSGUIBUILDER_SHELL` is still read when `SHELLMASON_SHELL` is not set.", release, StringComparison.Ordinal);
-        Assert.Contains("`HKCU:\\Software\\Shellmason`", release, StringComparison.Ordinal);
-        Assert.Contains("`Shellmason-<guid>.ps1`", release, StringComparison.Ordinal);
+        Assert.Contains("Shellmason-Setup-<version>.exe", release, StringComparison.Ordinal);
         Assert.DoesNotContain("ps-gui-builder", release, StringComparison.OrdinalIgnoreCase);
 
         var notes = Changelog.ReleaseNotes(changelog, version);
         Assert.NotNull(notes);
         Assert.EndsWith(Changelog.OwnershipNote, notes, StringComparison.Ordinal);
-        Assert.Contains("## 0.5.0", notes, StringComparison.Ordinal);
-        Assert.DoesNotContain("## 0.4.0", notes, StringComparison.Ordinal);
+        Assert.Contains("## 0.5.1", notes, StringComparison.Ordinal);
+        Assert.DoesNotContain("## 0.5.0", notes, StringComparison.Ordinal);
         Assert.DoesNotContain("## Unreleased", notes, StringComparison.Ordinal);
         var prompt = Changelog.ForPrompt(notes, version);
-        Assert.Contains("checksum protection starts working only after they install 0.5.0", prompt, StringComparison.Ordinal);
-        Assert.Contains("`SHELLMASON_SHELL`", prompt, StringComparison.Ordinal);
-        Assert.Contains("not code-signed", prompt, StringComparison.Ordinal);
-        Assert.Contains("intact, not who made it", prompt, StringComparison.Ordinal);
+        Assert.Contains("C:\\Program Files\\PsGuiBuilder", prompt, StringComparison.Ordinal);
+        Assert.Contains("Shellmason.ElevatedHost.exe", prompt, StringComparison.Ordinal);
         Assert.Contains(Changelog.OwnershipNote, prompt, StringComparison.Ordinal);
+
+        var previous = Changelog.Section(changelog, "0.5.0");
+        Assert.NotNull(previous);
+        Assert.Contains("fail closed", previous, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("The installers are not code-signed.", previous, StringComparison.Ordinal);
+        Assert.Contains("proves the download is intact, not who made it", previous, StringComparison.Ordinal);
+        Assert.Contains("still have the old updater", previous, StringComparison.Ordinal);
+        Assert.Contains("checksum protection starts working only after they install 0.5.0", previous, StringComparison.Ordinal);
+        Assert.Contains("through the old updater or a manual install", previous, StringComparison.Ordinal);
+        Assert.Contains("`SHELLMASON_SHELL`", previous, StringComparison.Ordinal);
+        Assert.Contains("`PSGUIBUILDER_SHELL` is still read when `SHELLMASON_SHELL` is not set.", previous, StringComparison.Ordinal);
+        Assert.Contains("`HKCU:\\Software\\Shellmason`", previous, StringComparison.Ordinal);
+        Assert.Contains("`Shellmason-<guid>.ps1`", previous, StringComparison.Ordinal);
 
         var rename = Changelog.Section(changelog, "0.4.0");
         Assert.NotNull(rename);
@@ -76,16 +86,6 @@ public class ChangelogTests
         Assert.Null(Changelog.Section(changelog, "0.9.0"));
         Assert.Null(Changelog.ReleaseNotes(changelog, "9.9.9"));
         Assert.Null(Changelog.Section(changelog, "Unreleased"));
-        var unreleasedAt = changelog.IndexOf("## Unreleased", StringComparison.Ordinal);
-        var shippedAt = changelog.IndexOf("## " + version, StringComparison.Ordinal);
-        Assert.True(unreleasedAt >= 0 && shippedAt > unreleasedAt);
-        var unreleased = changelog[unreleasedAt..shippedAt];
-        Assert.Contains("Shellmason.ElevatedHost.exe", unreleased, StringComparison.Ordinal);
-        Assert.Contains("PsGuiBuilder.ElevatedHost.exe", unreleased, StringComparison.Ordinal);
-        Assert.Contains("PsGuiBuilder.installed", unreleased, StringComparison.Ordinal);
-        Assert.Contains("%APPDATA%\\PsGuiBuilder", unreleased, StringComparison.Ordinal);
-        Assert.Contains("`PSGUIBUILDER_SHELL` is still read when `SHELLMASON_SHELL` is not set.", unreleased, StringComparison.Ordinal);
-        Assert.Contains("Shellmason-Setup-<version>.exe", unreleased, StringComparison.Ordinal);
     }
 
     [Fact]

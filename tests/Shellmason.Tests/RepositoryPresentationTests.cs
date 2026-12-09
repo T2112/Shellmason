@@ -140,6 +140,8 @@ public class RepositoryPresentationTests
         Assert.Contains("{app}\\Shellmason.exe", setup, StringComparison.Ordinal);
         Assert.Contains("{app}\\PsGuiBuilder.exe", setup, StringComparison.Ordinal);
         Assert.Contains("AppId={{E4B7C2A1-9F30-4D6E-8A12-5C7B9E0D3F48}", setup, StringComparison.Ordinal);
+        Assert.Contains("UsePreviousAppDir=yes", setup, StringComparison.Ordinal);
+        Assert.Contains("DisableDirPage=auto", setup, StringComparison.Ordinal);
 
         Assert.Equal("https://api.github.com/repos/T2112/Shellmason/releases/latest", Shellmason.Core.Updates.UpdateRelease.LatestReleaseUrl);
         Assert.Equal("https://github.com/T2112/Shellmason/releases/latest", Shellmason.Core.Updates.UpdateRelease.ReleasesPageUrl);
@@ -182,6 +184,17 @@ public class RepositoryPresentationTests
         Assert.Contains("{autodesktop}\\PowerShell GUI Command Builder.lnk", setup, StringComparison.Ordinal);
         Assert.Contains("{userappdata}\\PsGuiBuilder\\command-tree.json", setup, StringComparison.Ordinal);
         Assert.Contains("OutputBaseFilename=Shellmason-Setup-{#AppVersion}", setup, StringComparison.Ordinal);
+        Assert.Contains("AppId={{E4B7C2A1-9F30-4D6E-8A12-5C7B9E0D3F48}", setup, StringComparison.Ordinal);
+        Assert.Contains("UsePreviousAppDir=yes", setup, StringComparison.Ordinal);
+        Assert.Contains("DisableDirPage=auto", setup, StringComparison.Ordinal);
+        Assert.Contains("DefaultDirName={autopf}\\Shellmason", setup, StringComparison.Ordinal);
+        Assert.Contains("CloseApplications=yes", setup, StringComparison.Ordinal);
+        Assert.Contains("RestartApplications=no", setup, StringComparison.Ordinal);
+        Assert.Contains("Filename: \"{app}\\Shellmason.exe\"", setup, StringComparison.Ordinal);
+        var updater = Read("src/Shellmason.Core/Updates/UpdateTransfer.cs");
+        Assert.Contains("\"/VERYSILENT\", \"/SUPPRESSMSGBOXES\", \"/NORESTART\", \"/SP-\", \"/CLOSEAPPLICATIONS\"", updater, StringComparison.Ordinal);
+        Assert.DoesNotContain("/DIR=", updater, StringComparison.Ordinal);
+        Assert.Contains("placeholder: \"0.5.1\"", Read(".github/ISSUE_TEMPLATE/bug_report.yml"), StringComparison.Ordinal);
 
         Assert.Contains("elevated-host\", \"Shellmason.ElevatedHost.exe\"", runner, StringComparison.Ordinal);
         Assert.Contains("\"Shellmason.\" + Guid.NewGuid()", runner, StringComparison.Ordinal);

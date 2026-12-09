@@ -17,14 +17,21 @@
 #define Copyright "Copyright (c) 2026 Thomas Schueler. Personal project, developed on personal time using personal equipment. Not related to any employment."
 
 [Setup]
-; AppId stays unchanged so this setup upgrades an existing install in place.
+; Same AppId since 0.2.0, so this setup updates that uninstall entry instead of adding another.
 AppId={{E4B7C2A1-9F30-4D6E-8A12-5C7B9E0D3F48}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher={#Publisher}
 AppCopyright={#Copyright}
+; A new install uses {autopf}\Shellmason. An upgrade keeps the directory already recorded
+; for this AppId. 0.2.0 used {autopf}\PsGuiBuilder, and 0.3.0 kept that directory, so an
+; upgrade from C:\Program Files\PsGuiBuilder stays there. {app} is that directory, so
+; [InstallDelete] and the shortcuts run there. auto hides the directory page when a
+; previous install exists, so the wizard cannot create a second copy.
 DefaultDirName={autopf}\Shellmason
+UsePreviousAppDir=yes
+DisableDirPage=auto
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 InfoBeforeFile={#RepoRoot}\OWNERSHIP.md
@@ -48,7 +55,9 @@ VersionInfoProductName={#AppName}
 VersionInfoProductVersion={#AppVersion}
 VersionInfoVersion={#AppVersion}.0
 MinVersion=10.0
-; Do not relaunch the program. Setup is elevated. [InstallDelete] removes the old PsGuiBuilder binaries first.
+; CloseApplications closes programs that have the installed files open, so those files can be replaced.
+; RestartApplications=no means setup does not start them again. Setup is elevated, and the
+; previous program file may have been PsGuiBuilder.exe. Open Shellmason from the Start menu.
 CloseApplications=yes
 RestartApplications=no
 
