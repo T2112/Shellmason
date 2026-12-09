@@ -111,6 +111,7 @@ public class RepositoryPresentationTests
             ".github/ISSUE_TEMPLATE/bug_report.yml",
             ".github/ISSUE_TEMPLATE/feature_request.yml",
             ".github/workflows/ci.yml",
+            ".github/workflows/cleanup-artifacts.yml",
             "Directory.Build.props",
             "src/Shellmason.Core/Updates/UpdateRelease.cs",
             "src/Shellmason/Shellmason.csproj",
@@ -343,6 +344,35 @@ public class RepositoryPresentationTests
             if (Directory.Exists(root))
                 Directory.Delete(root, recursive: true);
         }
+    }
+
+    [Fact]
+    public void Workflow_artifacts_expire_after_seven_days_and_cleanup_leaves_releases_alone()
+    {
+        Assert.Contains("cleanup-artifacts.yml", Read("README.md"), StringComparison.Ordinal);
+        Assert.Contains("## Unreleased / maintenance", Read("CHANGELOG.md"), StringComparison.Ordinal);
+
+        var ci = Read(".github/workflows/ci.yml").Replace("\r\n", "\n", StringComparison.Ordinal);
+        var cleanup = Read(".github/workflows/cleanup-artifacts.yml").Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.True(Count(ci, "uses: actions/upload-artifact@") > 0);
+        Assert.Equal(Count(ci, "uses: actions/upload-artifact@"), Count(ci, "retention-days: 7"));
+        Assert.Contains("permissions:\n  actions: write\n", cleanup, StringComparison.Ordinal);
+        Assert.DoesNotContain("contents:", cleanup, StringComparison.Ordinal);
+        Assert.DoesNotContain("pull-requests:", cleanup, StringComparison.Ordinal);
+        Assert.DoesNotContain("id-token:", cleanup, StringComparison.Ordinal);
+        Assert.Contains("workflow_dispatch:", cleanup, StringComparison.Ordinal);
+        Assert.Contains("default: 7", cleanup, StringComparison.Ordinal);
+        Assert.Contains("schedule:", cleanup, StringComparison.Ordinal);
+        Assert.Contains("listArtifactsForRepo", cleanup, StringComparison.Ordinal);
+        Assert.Contains("deleteArtifact", cleanup, StringComparison.Ordinal);
+        Assert.Equal(2, Count(cleanup, "github.rest."));
+        Assert.Equal(1, Count(cleanup, "listArtifactsForRepo"));
+        Assert.Equal(1, Count(cleanup, "deleteArtifact"));
+        Assert.DoesNotContain("deleteWorkflowRun", cleanup, StringComparison.Ordinal);
+        Assert.DoesNotContain("deleteRelease", cleanup, StringComparison.Ordinal);
+        Assert.DoesNotContain("/releases", cleanup, StringComparison.Ordinal);
+        Assert.DoesNotContain("actions/caches", cleanup, StringComparison.Ordinal);
+        Assert.DoesNotContain("git/refs", cleanup, StringComparison.Ordinal);
     }
 
     private static int Count(string text, string value)

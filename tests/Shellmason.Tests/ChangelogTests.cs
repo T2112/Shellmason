@@ -18,7 +18,7 @@ public class ChangelogTests
         var changelog = ChangelogText();
         var version = File.ReadAllText(Path.Combine(Path.GetDirectoryName(Repo.CommandTreePath())!, "VERSION")).Trim();
         Assert.Equal("0.5.3", version);
-        Assert.DoesNotContain("## Unreleased", changelog, StringComparison.Ordinal);
+        Assert.Contains("## Unreleased / maintenance", changelog, StringComparison.Ordinal);
         var release = Changelog.Section(changelog, version);
         Assert.NotNull(release);
         Assert.Contains("puts the previous program files back from a backup", release, StringComparison.Ordinal);
@@ -105,6 +105,8 @@ public class ChangelogTests
         Assert.Contains("self-contained win-x64", first, StringComparison.Ordinal);
         Assert.Null(Changelog.Section(changelog, "0.9.0"));
         Assert.Null(Changelog.ReleaseNotes(changelog, "9.9.9"));
+        Assert.DoesNotContain("Unreleased", release, StringComparison.Ordinal);
+        Assert.DoesNotContain("Unreleased", notes, StringComparison.Ordinal);
         Assert.Null(Changelog.Section(changelog, "Unreleased"));
     }
 
