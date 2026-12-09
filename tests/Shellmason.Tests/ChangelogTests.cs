@@ -29,6 +29,11 @@ public class ChangelogTests
         Assert.Contains("%ProgramFiles%\\Shellmason.upgrade-backup", release, StringComparison.Ordinal);
         Assert.Contains("does not restore a backup left in `%ProgramData%\\Shellmason\\upgrade-backup`", release, StringComparison.Ordinal);
         Assert.Contains("the previous program is not started", release, StringComparison.Ordinal);
+        Assert.Contains("not any folder named Temp", release, StringComparison.Ordinal);
+        Assert.Contains("names the setup log", release, StringComparison.Ordinal);
+        Assert.Contains("Users or Authenticated Users can create files in Program Files", release, StringComparison.Ordinal);
+        Assert.Contains("older version than the installed one is not restored", release, StringComparison.Ordinal);
+        Assert.Contains("If the backup folder cannot be removed", release, StringComparison.Ordinal);
         Assert.Contains("Shortcuts and the uninstall registry entry are not in the backup.", release, StringComparison.Ordinal);
         Assert.Contains("shown only when this run closed the program", release, StringComparison.Ordinal);
         Assert.Contains("publish folder", release, StringComparison.Ordinal);

@@ -72,6 +72,35 @@ function Get-OwnerSid([string] $ItemPath) {
     return $owner.Value
 }
 
+function Assert-ParentNotWritableByUsers([string] $Root) {
+    $parent = Split-Path -Parent $Root
+    if ([string]::IsNullOrWhiteSpace($parent)) {
+        throw "Backup folder has no parent."
+    }
+    Assert-NoReparseOnChain $parent
+    $acl = Get-Acl -LiteralPath $parent
+    $blocked = @("S-1-5-32-545", "S-1-5-11")
+    $create = [int](
+        [System.Security.AccessControl.FileSystemRights]::CreateFiles -bor
+        [System.Security.AccessControl.FileSystemRights]::CreateDirectories -bor
+        [System.Security.AccessControl.FileSystemRights]::WriteData -bor
+        [System.Security.AccessControl.FileSystemRights]::AppendData -bor
+        [System.Security.AccessControl.FileSystemRights]::Write -bor
+        [System.Security.AccessControl.FileSystemRights]::Modify -bor
+        [System.Security.AccessControl.FileSystemRights]::FullControl)
+    foreach ($rule in $acl.Access) {
+        if ($rule.AccessControlType -ne "Allow") { continue }
+        $sid = $rule.IdentityReference.Value
+        if ($rule.IdentityReference -isnot [System.Security.Principal.SecurityIdentifier]) {
+            try { $sid = $rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value }
+            catch { continue }
+        }
+        if (($blocked -contains $sid) -and (([int]$rule.FileSystemRights -band $create) -ne 0)) {
+            throw "Users or Authenticated Users can create items in $parent."
+        }
+    }
+}
+
 function Assert-AdminOwner([string] $ItemPath) {
     if (-not (Test-Path -LiteralPath $ItemPath)) {
         return
@@ -92,6 +121,7 @@ if ($Mode -eq "Remove") {
 if ($Mode -eq "Lock") {
     New-Item -ItemType Directory -Force -Path $Path | Out-Null
     Assert-NoReparse $Path
+    Assert-ParentNotWritableByUsers $Path
     & icacls.exe $Path /inheritance:r | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "icacls /inheritance:r failed: $LASTEXITCODE" }
     & icacls.exe $Path /remove:g "*S-1-5-32-545" "*S-1-5-11" "*S-1-1-0" "*${AdminSid}" "*${SystemSid}" | Out-Null
@@ -103,6 +133,7 @@ if ($Mode -eq "Lock") {
 }
 
 Assert-NoReparse $Path
+Assert-ParentNotWritableByUsers $Path
 $acl = Get-Acl -LiteralPath $Path
 if (-not $acl.AreAccessRulesProtected) {
     throw "Backup folder still inherits access."

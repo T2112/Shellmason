@@ -107,6 +107,8 @@ var
   ClosedRunningApps: Boolean;
   BackupCreated: Boolean;
   RestoreFailed: Boolean;
+  OriginalUserTempRead: Boolean;
+  OriginalUserTempPath: String;
 
 function PowershellExe: String;
 begin
@@ -116,6 +118,21 @@ end;
 function QuoteArg(const Value: String): String;
 begin
   Result := '"' + Value + '"';
+end;
+
+function PsQuote(const Value: String): String;
+var
+  Index: Integer;
+begin
+  Result := '''';
+  for Index := 1 to Length(Value) do
+  begin
+    if Value[Index] = '''' then
+      Result := Result + ''''''
+    else
+      Result := Result + Value[Index];
+  end;
+  Result := Result + '''';
 end;
 
 function RunInstalledAppScript(const AppDir, Mode, ListPath: String; var ResultCode: Integer): Boolean;
@@ -447,11 +464,91 @@ begin
     Log('Could not restore the previous program files. The installed copy may not run. The upgrade backup was left in place.');
 end;
 
+function InstalledDisplayVersion: String;
+var
+  Value: String;
+begin
+  Result := '';
+  if RegQueryStringValue(HKLM,
+    'Software\Microsoft\Windows\CurrentVersion\Uninstall\{E4B7C2A1-9F30-4D6E-8A12-5C7B9E0D3F48}_is1',
+    'DisplayVersion', Value) then
+    Result := Trim(Value);
+end;
+
+function VersionPart(var Text: String): Integer;
+var
+  Dot: Integer;
+  Part: String;
+begin
+  Dot := Pos('.', Text);
+  if Dot = 0 then
+  begin
+    Part := Text;
+    Text := '';
+  end
+  else
+  begin
+    Part := Copy(Text, 1, Dot - 1);
+    Text := Copy(Text, Dot + 1, 999);
+  end;
+  if Part = '' then
+    Result := 0
+  else
+    Result := StrToIntDef(Part, -1);
+end;
+
+function VersionOlder(const Left, Right: String): Boolean;
+var
+  LeftText, RightText: String;
+  LeftPart, RightPart, Index: Integer;
+begin
+  { An unreadable backup version is treated as older than a known install. }
+  Result := True;
+  LeftText := Trim(Left);
+  RightText := Trim(Right);
+  if RightText = '' then
+  begin
+    Result := False;
+    exit;
+  end;
+  if LeftText = '' then
+    exit;
+  for Index := 1 to 3 do
+  begin
+    LeftPart := VersionPart(LeftText);
+    RightPart := VersionPart(RightText);
+    if (LeftPart < 0) or (RightPart < 0) then
+      exit;
+    if LeftPart <> RightPart then
+    begin
+      Result := LeftPart < RightPart;
+      exit;
+    end;
+  end;
+  Result := False;
+end;
+
+function BackupRecordedVersion: String;
+var
+  Text: AnsiString;
+begin
+  Result := '';
+  if LoadStringFromFile(BackupMarker, Text) then
+    Result := Trim(String(Text));
+end;
+
+function BackupIsOlderThanInstalled: Boolean;
+begin
+  Result := VersionOlder(BackupRecordedVersion, InstalledDisplayVersion);
+end;
+
 procedure DiscardBackup;
 begin
   { Remove refuses a reparse point instead of following it. }
-  if DirExists(BackupRoot) then
-    RunBackupGuard('Remove');
+  if not DirExists(BackupRoot) then
+    exit;
+  if not RunBackupGuard('Remove') then
+    Log('Could not remove the upgrade backup at ' + BackupRoot + '.');
 end;
 
 procedure NoteLegacyProgramDataBackup;
@@ -473,6 +570,11 @@ begin
   begin
     Log('Removing an incomplete upgrade backup from a previous run.');
     DiscardBackup;
+    exit;
+  end;
+  if BackupIsOlderThanInstalled then
+  begin
+    Log('Not restoring an upgrade backup older than the installed program. The backup was left in place.');
     exit;
   end;
   Log('A previous upgrade stopped after backing up the program. Restoring that backup before this run continues.');
@@ -525,7 +627,7 @@ begin
     Result := False;
     exit;
   end;
-  if not SaveStringToFile(BackupMarker, 'complete'#13#10, False) then
+  if not SaveStringToFile(BackupMarker, InstalledDisplayVersion + #13#10, False) then
   begin
     Log('Could not mark the upgrade backup complete.');
     DiscardBackup;
@@ -685,12 +787,42 @@ begin
     (CompareText(AddBackslash(Left), AddBackslash(Right)) = 0);
 end;
 
+function OriginalUserTemp: String;
+var
+  OutFile, Params: String;
+  Code: Integer;
+  Text: AnsiString;
+begin
+  if OriginalUserTempRead then
+  begin
+    Result := OriginalUserTempPath;
+    exit;
+  end;
+  OriginalUserTempRead := True;
+  OriginalUserTempPath := '';
+  OutFile := ExpandConstant('{tmp}\original-user-temp.txt');
+  if FileExists(OutFile) then
+    DeleteFile(OutFile);
+  { The updater calls Path.GetTempPath in the user who started it, then quits.
+    An elevated setup's own TEMP can be a different account. }
+  Params := '-NoProfile -NonInteractive -Command ' +
+    QuoteArg('[IO.File]::WriteAllText(' + PsQuote(OutFile) + ', [IO.Path]::GetTempPath())');
+  if ExecAsOriginalUser(PowershellExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code) and
+    (Code = 0) and LoadStringFromFile(OutFile, Text) then
+    OriginalUserTempPath := Trim(String(Text));
+  if OriginalUserTempPath = '' then
+    OriginalUserTempPath := GetEnv('TEMP');
+  if OriginalUserTempPath = '' then
+    OriginalUserTempPath := ExpandConstant('{localappdata}\Temp');
+  Result := OriginalUserTempPath;
+end;
+
 function SetupCameFromUpdateDownload: Boolean;
 var
   Folder, Name, Prefix, Parent: String;
 begin
-  { 0.3.0, 0.4.0, and 0.5.0 download to %TEMP%\Shellmason-update-<guid> and quit
-    before PrepareToInstall, so ClosedRunningApps stays false. The folder is the signal. }
+  { 0.3.0, 0.4.0, and 0.5.0 download to the user's temp\Shellmason-update-<guid>
+    and quit before PrepareToInstall, so ClosedRunningApps stays false. }
   Result := False;
   Folder := ExtractFileDir(ExpandConstant('{srcexe}'));
   Name := ExtractFileName(Folder);
@@ -702,8 +834,7 @@ begin
   if Length(Name) <> Length(Prefix) + 32 then
     exit;
   Parent := ExtractFileDir(Folder);
-  Result := SameDir(Parent, GetEnv('TEMP')) or SameDir(Parent, GetEnv('TMP')) or
-    (CompareText(ExtractFileName(Parent), 'Temp') = 0);
+  Result := SameDir(Parent, OriginalUserTemp);
 end;
 
 function RelaunchRequested: Boolean;
@@ -740,6 +871,41 @@ begin
     Result := RunCheckNotRunning;
 end;
 
+procedure ShowRestoreFailedNotice;
+var
+  LogPath, Message, Script: String;
+  Code: Integer;
+begin
+  LogPath := '';
+  try
+    LogPath := ExpandConstant('{log}');
+  except
+    LogPath := '';
+  end;
+  Message := 'Shellmason could not put the previous program files back. The installed copy may not run.';
+  if LogPath <> '' then
+    Message := Message + ' Details are in ' + LogPath + '.';
+  Message := Message + ' The backup is still at ' + BackupRoot + '.';
+  if not WizardSilent then
+  begin
+    MsgBox(Message, mbError, MB_OK);
+    exit;
+  end;
+  Script := ExpandConstant('{tmp}\shellmason-restore-failed.ps1');
+  if not SaveStringToFile(Script,
+    'Add-Type -AssemblyName System.Windows.Forms' + #13#10 +
+    '[System.Windows.Forms.MessageBox]::Show(' + PsQuote(Message) + ', ''Shellmason'')' + #13#10,
+    False) then
+  begin
+    Log('Could not write the restore-failed notice.');
+    exit;
+  end;
+  if not ExecAsOriginalUser(PowershellExe,
+    '-NoProfile -STA -ExecutionPolicy Bypass -File ' + QuoteArg(Script),
+    '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Log('Could not show the restore-failed notice.');
+end;
+
 procedure RelaunchExistingApp;
 var
   Exe, Params, LogPath: String;
@@ -748,10 +914,11 @@ begin
   // A finished install is opened from the Start menu.
   if InstallCompleted then
     exit;
-  // A half-restored tree is not started. The setup log already says why.
+  // A half-restored tree is not started. Say so where the user can see it.
   if RestoreFailed then
   begin
     Log('The previous program was not started because the installed files could not be restored.');
+    ShowRestoreFailedNotice;
     exit;
   end;
   // The in-app update quits before UAC, so the first list often sees nothing.
