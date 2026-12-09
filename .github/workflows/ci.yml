@@ -28,7 +28,7 @@ jobs:
           dotnet-version: 8.0.x
 
       - name: Build and test
-        run: dotnet test PsGuiBuilder.sln --configuration Release --verbosity normal
+        run: dotnet test Shellmason.sln --configuration Release --verbosity normal
 
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
@@ -124,4 +124,4 @@ jobs:
           dotnet-version: 8.0.x
 
       - name: Test core library
-        run: dotnet test tests/PsGuiBuilder.Tests/PsGuiBuilder.Tests.csproj --configuration Release --verbosity normal
+        run: dotnet test tests/Shellmason.Tests/Shellmason.Tests.csproj --configuration Release --verbosity normal

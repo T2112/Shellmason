@@ -2,6 +2,11 @@
 
 Versions follow the `VERSION` file. A `v*` tag on that version publishes the GitHub Release. Each section is what shipped in that version.
 
+## Unreleased
+
+- Projects, folders, assembly names, and C# namespaces are Shellmason. The elevated helper is `Shellmason.ElevatedHost.exe`, started from `elevated-host`. A command lookup sets `SHELLMASON_COMMAND` only for that probe.
+- An upgrade keeps the installer id and the folder already in use. It deletes `PsGuiBuilder.exe`, `PsGuiBuilder.dll`, `PsGuiBuilder.deps.json`, `PsGuiBuilder.runtimeconfig.json`, `PsGuiBuilder.Core.dll`, `PsGuiBuilder.PowerShell.dll`, and `PsGuiBuilder.ElevatedHost.exe` with its dll, deps, and runtimeconfig, including `PsGuiBuilder.Core.dll` under `elevated-host`. `PsGuiBuilder.installed` is still the marker beside the executable. JSON in `%APPDATA%\PsGuiBuilder` is still copied when the Shellmason copy is missing. `PSGUIBUILDER_SHELL` is still read when `SHELLMASON_SHELL` is not set. The release file stays `Shellmason-Setup-<version>.exe` with a `.sha256` beside it.
+
 ## 0.5.0
 
 - In-app updates fail closed. If the SHA-256 checksum is missing, cannot be fetched, cannot be parsed, or does not match the downloaded installer, Shellmason deletes the download, does not start it, writes the reason to `%APPDATA%\Shellmason\update.log`, and shows that the update was blocked because it could not be verified, with a link to the releases page. The checksum is the `.sha256` file on the same GitHub release. The download stays open from that check until the installer is started, and the checksum is checked again immediately before start.

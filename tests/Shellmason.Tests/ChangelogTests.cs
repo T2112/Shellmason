@@ -1,0 +1,120 @@
+// Personal project by Thomas Schueler.
+// Developed on personal time using personal equipment.
+// Not related to any employment.
+
+using Shellmason.Core.Updates;
+using Shellmason.Tests.Support;
+
+namespace Shellmason.Tests;
+
+public class ChangelogTests
+{
+    private static string ChangelogText() =>
+        File.ReadAllText(Path.Combine(Path.GetDirectoryName(Repo.CommandTreePath())!, "CHANGELOG.md"));
+
+    [Fact]
+    public void History_sections_match_the_shipped_versions()
+    {
+        var changelog = ChangelogText();
+        var version = File.ReadAllText(Path.Combine(Path.GetDirectoryName(Repo.CommandTreePath())!, "VERSION")).Trim();
+        Assert.Equal("0.5.0", version);
+        var release = Changelog.Section(changelog, version);
+        Assert.NotNull(release);
+        Assert.Contains("fail closed", release, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("The installers are not code-signed.", release, StringComparison.Ordinal);
+        Assert.Contains("proves the download is intact, not who made it", release, StringComparison.Ordinal);
+        Assert.Contains("still have the old updater", release, StringComparison.Ordinal);
+        Assert.Contains("checksum protection starts working only after they install 0.5.0", release, StringComparison.Ordinal);
+        Assert.Contains("through the old updater or a manual install", release, StringComparison.Ordinal);
+        Assert.Contains("`SHELLMASON_SHELL`", release, StringComparison.Ordinal);
+        Assert.Contains("`PSGUIBUILDER_SHELL` is still read when `SHELLMASON_SHELL` is not set.", release, StringComparison.Ordinal);
+        Assert.Contains("`HKCU:\\Software\\Shellmason`", release, StringComparison.Ordinal);
+        Assert.Contains("`Shellmason-<guid>.ps1`", release, StringComparison.Ordinal);
+        Assert.DoesNotContain("ps-gui-builder", release, StringComparison.OrdinalIgnoreCase);
+
+        var notes = Changelog.ReleaseNotes(changelog, version);
+        Assert.NotNull(notes);
+        Assert.EndsWith(Changelog.OwnershipNote, notes, StringComparison.Ordinal);
+        Assert.Contains("## 0.5.0", notes, StringComparison.Ordinal);
+        Assert.DoesNotContain("## 0.4.0", notes, StringComparison.Ordinal);
+        Assert.DoesNotContain("## Unreleased", notes, StringComparison.Ordinal);
+        var prompt = Changelog.ForPrompt(notes, version);
+        Assert.Contains("checksum protection starts working only after they install 0.5.0", prompt, StringComparison.Ordinal);
+        Assert.Contains("`SHELLMASON_SHELL`", prompt, StringComparison.Ordinal);
+        Assert.Contains("not code-signed", prompt, StringComparison.Ordinal);
+        Assert.Contains("intact, not who made it", prompt, StringComparison.Ordinal);
+        Assert.Contains(Changelog.OwnershipNote, prompt, StringComparison.Ordinal);
+
+        var rename = Changelog.Section(changelog, "0.4.0");
+        Assert.NotNull(rename);
+        Assert.Contains("Shellmason.exe", rename, StringComparison.Ordinal);
+        Assert.Contains("Shellmason-Setup-<version>.exe", rename, StringComparison.Ordinal);
+        Assert.Contains("%APPDATA%\\Shellmason", rename, StringComparison.Ordinal);
+        Assert.Contains("%APPDATA%\\PsGuiBuilder", rename, StringComparison.Ordinal);
+        Assert.Contains("https://github.com/T2112/Shellmason", rename, StringComparison.Ordinal);
+        Assert.DoesNotContain("ps-gui-builder", rename, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("SHELLMASON_SHELL", rename, StringComparison.Ordinal);
+        Assert.Contains("`PSGUIBUILDER_SHELL` is unchanged.", rename, StringComparison.Ordinal);
+
+        var current = Changelog.Section(changelog, "0.3.0");
+        var icon = Changelog.Section(changelog, "v0.2.0");
+        var first = Changelog.Section(changelog, "0.1.0");
+
+        Assert.Contains("Shellmason", current, StringComparison.Ordinal);
+        Assert.Contains("Get-Module -ListAvailable", current, StringComparison.Ordinal);
+        Assert.Contains("no token", current, StringComparison.Ordinal);
+        Assert.Contains("115 commands", current, StringComparison.Ordinal);
+        Assert.DoesNotContain("86 commands", current, StringComparison.Ordinal);
+
+        Assert.Contains("app icon", icon, StringComparison.Ordinal);
+        Assert.Contains("15 categories and 86 commands", icon, StringComparison.Ordinal);
+        Assert.Contains("Load new default commands", icon, StringComparison.Ordinal);
+        Assert.DoesNotContain("Shellmason-Setup", icon, StringComparison.Ordinal);
+
+        Assert.Contains("credential dialog", first, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("self-contained win-x64", first, StringComparison.Ordinal);
+        Assert.Null(Changelog.Section(changelog, "0.9.0"));
+        Assert.Null(Changelog.ReleaseNotes(changelog, "9.9.9"));
+        Assert.Null(Changelog.Section(changelog, "Unreleased"));
+        var unreleasedAt = changelog.IndexOf("## Unreleased", StringComparison.Ordinal);
+        var shippedAt = changelog.IndexOf("## " + version, StringComparison.Ordinal);
+        Assert.True(unreleasedAt >= 0 && shippedAt > unreleasedAt);
+        var unreleased = changelog[unreleasedAt..shippedAt];
+        Assert.Contains("Shellmason.ElevatedHost.exe", unreleased, StringComparison.Ordinal);
+        Assert.Contains("PsGuiBuilder.ElevatedHost.exe", unreleased, StringComparison.Ordinal);
+        Assert.Contains("PsGuiBuilder.installed", unreleased, StringComparison.Ordinal);
+        Assert.Contains("%APPDATA%\\PsGuiBuilder", unreleased, StringComparison.Ordinal);
+        Assert.Contains("`PSGUIBUILDER_SHELL` is still read when `SHELLMASON_SHELL` is not set.", unreleased, StringComparison.Ordinal);
+        Assert.Contains("Shellmason-Setup-<version>.exe", unreleased, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Release_notes_are_the_section_plus_the_ownership_note()
+    {
+        var notes = Changelog.ReleaseNotes(ChangelogText(), "0.3.0");
+        Assert.NotNull(notes);
+        Assert.EndsWith(Changelog.OwnershipNote, notes, StringComparison.Ordinal);
+        Assert.Contains("## 0.3.0", notes, StringComparison.Ordinal);
+        Assert.DoesNotContain("## 0.2.0", notes, StringComparison.Ordinal);
+
+        var prompt = Changelog.ForPrompt(notes, "0.3.0");
+        Assert.Contains("115 commands", prompt, StringComparison.Ordinal);
+        Assert.Contains(Changelog.OwnershipNote, prompt, StringComparison.Ordinal);
+        Assert.Equal("No release notes were published.", Changelog.ForPrompt("  ", "0.3.0"));
+    }
+
+    [Fact]
+    public void Release_workflow_fails_when_the_changelog_section_is_missing()
+    {
+        var root = Path.GetDirectoryName(Repo.CommandTreePath())!;
+        var workflow = File.ReadAllText(Path.Combine(root, ".github", "workflows", "ci.yml"));
+        var script = File.ReadAllText(Path.Combine(root, "scripts", "New-ReleaseNotes.ps1"));
+
+        Assert.Contains("./scripts/New-ReleaseNotes.ps1", workflow, StringComparison.Ordinal);
+        Assert.Contains("CHANGELOG.md has no section for $version. The release was not published.", workflow, StringComparison.Ordinal);
+        Assert.Contains("CHANGELOG.md has no section for $version. The release was not published.", script, StringComparison.Ordinal);
+        Assert.Contains(Changelog.OwnershipNote, script, StringComparison.Ordinal);
+        Assert.Contains("--notes-file $notesFile", workflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("gh release", script, StringComparison.Ordinal);
+    }
+}

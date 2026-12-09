@@ -16,7 +16,7 @@ if (Test-Path $publish) {
 }
 
 Write-Host "Publishing Shellmason $version (self-contained win-x64)"
-dotnet publish (Join-Path $root "src\PsGuiBuilder\PsGuiBuilder.csproj") `
+dotnet publish (Join-Path $root "src\Shellmason\Shellmason.csproj") `
     --configuration Release `
     --runtime win-x64 `
     --self-contained true `
@@ -27,8 +27,8 @@ dotnet publish (Join-Path $root "src\PsGuiBuilder\PsGuiBuilder.csproj") `
 if ($LASTEXITCODE -ne 0) { throw "Publishing Shellmason failed." }
 
 $hostOut = Join-Path $publish "elevated-host"
-Write-Host "Publishing PsGuiBuilder.ElevatedHost (self-contained win-x64)"
-dotnet publish (Join-Path $root "src\PsGuiBuilder.ElevatedHost\PsGuiBuilder.ElevatedHost.csproj") `
+Write-Host "Publishing Shellmason.ElevatedHost (self-contained win-x64)"
+dotnet publish (Join-Path $root "src\Shellmason.ElevatedHost\Shellmason.ElevatedHost.csproj") `
     --configuration Release `
     --runtime win-x64 `
     --self-contained true `
@@ -36,12 +36,12 @@ dotnet publish (Join-Path $root "src\PsGuiBuilder.ElevatedHost\PsGuiBuilder.Elev
     -p:DebugSymbols=false `
     -p:DebugType=None `
     --output $hostOut
-if ($LASTEXITCODE -ne 0) { throw "Publishing PsGuiBuilder.ElevatedHost failed." }
+if ($LASTEXITCODE -ne 0) { throw "Publishing Shellmason.ElevatedHost failed." }
 
 @(
     (Join-Path $publish "Shellmason.exe"),
     (Join-Path $publish "command-tree.json"),
-    (Join-Path $hostOut "PsGuiBuilder.ElevatedHost.exe")
+    (Join-Path $hostOut "Shellmason.ElevatedHost.exe")
 ) | ForEach-Object {
     if (-not (Test-Path $_)) { throw "Publish output is missing $_." }
 }
@@ -66,7 +66,7 @@ if (-not (Test-Path $iscc)) {
 
 $publishIss = $publish.Replace('\', '/')
 $rootIss = "$root".Replace('\', '/')
-& $iscc "/DAppVersion=$version" "/DPublishDir=$publishIss" "/DRepoRoot=$rootIss" (Join-Path $PSScriptRoot "PsGuiBuilder.iss")
+& $iscc "/DAppVersion=$version" "/DPublishDir=$publishIss" "/DRepoRoot=$rootIss" (Join-Path $PSScriptRoot "Shellmason.iss")
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed." }
 
 $setup = Join-Path $root "artifacts\Shellmason-Setup-$version.exe"
