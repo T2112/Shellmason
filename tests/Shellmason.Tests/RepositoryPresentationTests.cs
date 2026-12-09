@@ -190,6 +190,13 @@ public class RepositoryPresentationTests
         Assert.Contains("DeleteFile(ListPath)", setup, StringComparison.Ordinal);
         Assert.Contains("Shellmason (or its older PsGuiBuilder version or its admin helper) is running", setup, StringComparison.Ordinal);
         Assert.Contains("procedure DeinitializeSetup", setup, StringComparison.Ordinal);
+        Assert.Contains("ExecAsOriginalUser(Exe, Params, '', SW_SHOWNORMAL, ewNoWait, Code)", setup, StringComparison.Ordinal);
+        Assert.DoesNotContain("Exec(Exe, Params,", setup, StringComparison.Ordinal);
+        Assert.Contains("if InstallCompleted or (not ClosedRunningApps) then", setup, StringComparison.Ordinal);
+        Assert.DoesNotContain("(not WizardSilent) and (not ClosedRunningApps)", setup, StringComparison.Ordinal);
+        var closeCall = setup.IndexOf("RunInstalledAppScript(AppDir, 'Close'", StringComparison.Ordinal);
+        var closedFlag = setup.IndexOf("ClosedRunningApps := True", StringComparison.Ordinal);
+        Assert.True(closeCall >= 0 && closedFlag > closeCall);
         Assert.Contains("'--update-aborted '", setup, StringComparison.Ordinal);
         Assert.Contains("'{app}\\PsGuiBuilder.exe'", setup, StringComparison.Ordinal);
         var closer = Read("installer/Close-InstalledShellmason.ps1");

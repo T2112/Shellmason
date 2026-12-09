@@ -148,7 +148,8 @@ end;
 // Restart Manager does not close a file that is only in [InstallDelete]. This runs first and
 // closes PsGuiBuilder.exe, Shellmason.exe, and the elevated host when that process was started
 // from the install folder. A wizard asks. /VERYSILENT (WizardSilent) closes them.
-// If one is still running, setup stops and DeinitializeSetup starts the existing exe again.
+// If one is still running, setup stops. DeinitializeSetup starts the previous program again
+// only after this run actually closed one, and it starts that program as the original user.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   AppDir, ListPath: String;
@@ -183,14 +184,23 @@ begin
       exit;
     end;
   end;
-  ClosedRunningApps := True;
   if (not RunInstalledAppScript(AppDir, 'Close', ListPath, Code)) or (Code <> 0) then
   begin
     Result := CloseStillRunning;
     exit;
   end;
-  if (not ListRunningApps(AppDir, ListPath, Code)) or (Code <> 0) or ListHasRunningApps(ListPath) then
+  if (not ListRunningApps(AppDir, ListPath, Code)) or (Code <> 0) then
+  begin
     Result := CloseStillRunning;
+    exit;
+  end;
+  if ListHasRunningApps(ListPath) then
+  begin
+    Result := CloseStillRunning;
+    exit;
+  end;
+  // The follow-up list is empty, so this run closed the program that was running.
+  ClosedRunningApps := True;
 end;
 
 procedure SeedUserCommandTree();
@@ -235,9 +245,9 @@ var
   Exe, Params, LogPath: String;
   Code: Integer;
 begin
-  // A finished install is opened from the Start menu. An interactive cancel before
-  // any program was closed leaves that program running, so it is not started again.
-  if InstallCompleted or ((not WizardSilent) and (not ClosedRunningApps)) then
+  // A finished install is opened from the Start menu. If this run did not close a
+  // program, that program is still running, so starting it again would be a second copy.
+  if InstallCompleted or (not ClosedRunningApps) then
     exit;
   Exe := ExpandConstant('{app}\Shellmason.exe');
   if not FileExists(Exe) then
@@ -254,7 +264,7 @@ begin
     Params := '--update-aborted ' + QuoteArg(LogPath)
   else
     Params := '--update-aborted';
-  Exec(Exe, Params, '', SW_SHOWNORMAL, ewNoWait, Code);
+  ExecAsOriginalUser(Exe, Params, '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
 procedure DeinitializeSetup;

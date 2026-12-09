@@ -36,7 +36,10 @@ public class ChangelogTests
         Assert.Contains("do not create a named mutex", release, StringComparison.Ordinal);
         Assert.Contains("elevated host", release, StringComparison.Ordinal);
         Assert.Contains("%APPDATA%\\Shellmason\\setup.log", release, StringComparison.Ordinal);
-        Assert.Contains("starts the existing `Shellmason.exe` or `PsGuiBuilder.exe` again", release, StringComparison.Ordinal);
+        Assert.Contains("%TEMP%\\Shellmason-setup.log", release, StringComparison.Ordinal);
+        Assert.Contains("only when this run closed it", release, StringComparison.Ordinal);
+        Assert.Contains("Shellmason 0.5.1 and later also show the reason in the window.", release, StringComparison.Ordinal);
+        Assert.Contains("Shellmason 0.3.0 and 0.4.0 reopen with no notice.", release, StringComparison.Ordinal);
         Assert.DoesNotContain("ps-gui-builder", release, StringComparison.OrdinalIgnoreCase);
 
         var notes = Changelog.ReleaseNotes(changelog, version);
