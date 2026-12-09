@@ -94,14 +94,13 @@ function Assert-ParentNotWritableByUsers([string] $Root) {
     Assert-NoReparseOnChain $parent
     $acl = Get-Acl -LiteralPath $parent
     $blocked = @("S-1-5-32-545", "S-1-5-11")
+    # CreateFiles and CreateDirectories only. FullControl also contains read bits,
+    # so folding it in would treat Users' normal ReadAndExecute grant as create access.
     $create = [int](
         [System.Security.AccessControl.FileSystemRights]::CreateFiles -bor
         [System.Security.AccessControl.FileSystemRights]::CreateDirectories -bor
-        [System.Security.AccessControl.FileSystemRights]::WriteData -bor
-        [System.Security.AccessControl.FileSystemRights]::AppendData -bor
-        [System.Security.AccessControl.FileSystemRights]::Write -bor
-        [System.Security.AccessControl.FileSystemRights]::Modify -bor
-        [System.Security.AccessControl.FileSystemRights]::FullControl)
+        0x40000000 -bor
+        0x10000000)
     foreach ($rule in $acl.Access) {
         if ($rule.AccessControlType -ne "Allow") { continue }
         $sid = $rule.IdentityReference.Value
