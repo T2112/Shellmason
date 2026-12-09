@@ -1006,10 +1006,9 @@ begin
 end;
 
 function HexByte(const Value: Integer): String;
-const
-  Digits = '0123456789abcdef';
 begin
-  Result := Copy(Digits, ((Value shr 4) and $F) + 1, 1) + Copy(Digits, (Value and $F) + 1, 1);
+  Result := Copy('0123456789abcdef', ((Value shr 4) and $F) + 1, 1) +
+    Copy('0123456789abcdef', (Value and $F) + 1, 1);
 end;
 
 function NewGuidN: String;
