@@ -192,8 +192,11 @@ public class RepositoryPresentationTests
         Assert.Contains("procedure DeinitializeSetup", setup, StringComparison.Ordinal);
         Assert.Contains("ExecAsOriginalUser(Exe, Params, '', SW_SHOWNORMAL, ewNoWait, Code)", setup, StringComparison.Ordinal);
         Assert.DoesNotContain("Exec(Exe, Params,", setup, StringComparison.Ordinal);
-        Assert.Contains("if InstallCompleted or (not ClosedRunningApps) then", setup, StringComparison.Ordinal);
-        Assert.DoesNotContain("(not WizardSilent) and (not ClosedRunningApps)", setup, StringComparison.Ordinal);
+        Assert.Contains("if WizardSilent then", setup, StringComparison.Ordinal);
+        Assert.Contains("if AppStillRunning then", setup, StringComparison.Ordinal);
+        Assert.Contains("else if not ClosedRunningApps then", setup, StringComparison.Ordinal);
+        Assert.Contains("function AppStillRunning: Boolean;", setup, StringComparison.Ordinal);
+        Assert.DoesNotContain("if InstallCompleted or (not ClosedRunningApps) then", setup, StringComparison.Ordinal);
         var closeCall = setup.IndexOf("RunInstalledAppScript(AppDir, 'Close'", StringComparison.Ordinal);
         var closedFlag = setup.IndexOf("ClosedRunningApps := True", StringComparison.Ordinal);
         Assert.True(closeCall >= 0 && closedFlag > closeCall);

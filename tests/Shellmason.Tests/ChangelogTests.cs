@@ -37,7 +37,8 @@ public class ChangelogTests
         Assert.Contains("elevated host", release, StringComparison.Ordinal);
         Assert.Contains("%APPDATA%\\Shellmason\\setup.log", release, StringComparison.Ordinal);
         Assert.Contains("%TEMP%\\Shellmason-setup.log", release, StringComparison.Ordinal);
-        Assert.Contains("only when this run closed it", release, StringComparison.Ordinal);
+        Assert.Contains("A silent update that stops starts the previous program again, unless that program is still running", release, StringComparison.Ordinal);
+        Assert.Contains("An update you run yourself starts the previous program again only when this run closed it.", release, StringComparison.Ordinal);
         Assert.Contains("Shellmason 0.5.1 and later also show the reason in the window.", release, StringComparison.Ordinal);
         Assert.Contains("Shellmason 0.3.0 and 0.4.0 reopen with no notice.", release, StringComparison.Ordinal);
         Assert.DoesNotContain("ps-gui-builder", release, StringComparison.OrdinalIgnoreCase);

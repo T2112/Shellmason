@@ -148,8 +148,9 @@ end;
 // Restart Manager does not close a file that is only in [InstallDelete]. This runs first and
 // closes PsGuiBuilder.exe, Shellmason.exe, and the elevated host when that process was started
 // from the install folder. A wizard asks. /VERYSILENT (WizardSilent) closes them.
-// If one is still running, setup stops. DeinitializeSetup starts the previous program again
-// only after this run actually closed one, and it starts that program as the original user.
+// If one is still running, setup stops. A silent update starts the previous program again
+// unless it is still running. A wizard starts it again only after this run closed one.
+// Either start uses the original user, not the elevated setup.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   AppDir, ListPath: String;
@@ -240,14 +241,43 @@ begin
   end;
 end;
 
+function AppStillRunning: Boolean;
+var
+  AppDir, ListPath: String;
+  Code: Integer;
+begin
+  // Same list as PrepareToInstall. A failed check is not proof the program is open.
+  Result := False;
+  AppDir := ExpandConstant('{app}');
+  ListPath := ExpandConstant('{tmp}\shellmason-running.txt');
+  try
+    ExtractTemporaryFile('Close-InstalledShellmason.ps1');
+  except
+    exit;
+  end;
+  if (not ListRunningApps(AppDir, ListPath, Code)) or (Code <> 0) then
+    exit;
+  Result := ListHasRunningApps(ListPath);
+end;
+
 procedure RelaunchExistingApp;
 var
   Exe, Params, LogPath: String;
   Code: Integer;
 begin
-  // A finished install is opened from the Start menu. If this run did not close a
-  // program, that program is still running, so starting it again would be a second copy.
-  if InstallCompleted or (not ClosedRunningApps) then
+  // A finished install is opened from the Start menu.
+  if InstallCompleted then
+    exit;
+  // The in-app update quits before UAC, so the first list often sees nothing and
+  // ClosedRunningApps stays false. A silent stop still reopens that program, unless
+  // the same list now shows it is still running (that would be a second window).
+  // A wizard reopens only after this run closed one.
+  if WizardSilent then
+  begin
+    if AppStillRunning then
+      exit;
+  end
+  else if not ClosedRunningApps then
     exit;
   Exe := ExpandConstant('{app}\Shellmason.exe');
   if not FileExists(Exe) then
