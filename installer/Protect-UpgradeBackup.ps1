@@ -18,14 +18,19 @@ param(
     [string] $ErrorLog
 )
 
+# Windows PowerShell 5.1 on Windows 11 24H2 reports duplicate AccessControl
+# type data the first time that type is used. Load it before the error trap.
+$ErrorActionPreference = "Continue"
+try { Remove-TypeData -TypeName System.Security.AccessControl.ObjectSecurity -ErrorAction SilentlyContinue } catch {}
+try { $null = New-Object System.Security.AccessControl.DirectorySecurity } catch {}
+$ErrorActionPreference = "Stop"
+
 trap {
     if ($ErrorLog) {
         Set-Content -LiteralPath $ErrorLog -Value ("{0}" -f $_.Exception.Message) -Encoding Ascii
     }
     exit 1
 }
-
-$ErrorActionPreference = "Stop"
 $AdminSid = "S-1-5-32-544"
 $SystemSid = "S-1-5-18"
 $TrustedInstallerSid = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
