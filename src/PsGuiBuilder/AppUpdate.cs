@@ -7,6 +7,7 @@ using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using PsGuiBuilder.Core.CommandTree;
 using PsGuiBuilder.Core.Updates;
 
@@ -149,18 +150,26 @@ public sealed class AppUpdateController
     {
         var progress = new UpdateProgressWindow { Owner = _owner };
         progress.Show();
+        VerifiedInstaller? installer = null;
         try
         {
-            var folder = Path.Combine(Path.GetTempPath(), "Shellmason-update-" + Guid.NewGuid().ToString("N"));
+            var folder = UpdateDownloadLocation.Create();
             var destination = Path.Combine(folder, status.AssetName ?? "Shellmason-Setup.exe");
-            await _client.DownloadAsync(
+            installer = await _client.DownloadAsync(
                 status,
                 destination,
                 (done, total) => progress.Report(done, total),
                 CancellationToken.None).ConfigureAwait(true);
             progress.Close();
-            StartInstaller(destination);
+            installer.Reconfirm();
+            StartInstaller(installer.Path);
             Application.Current?.Shutdown();
+        }
+        catch (UpdateVerificationException)
+        {
+            progress.Close();
+            if (_owner.IsLoaded)
+                ShowBlocked();
         }
         catch (Exception ex)
         {
@@ -168,6 +177,80 @@ public sealed class AppUpdateController
             if (_owner.IsLoaded)
                 MessageBox.Show(_owner, ex.Message, ProductName.Name, MessageBoxButton.OK, MessageBoxImage.Error);
         }
+        finally
+        {
+            installer?.Dispose();
+        }
+    }
+
+    private void ShowBlocked()
+    {
+        var releases = new Uri(UpdateRelease.ReleasesPageUrl);
+        var link = new Hyperlink(new Run(UpdateRelease.ReleasesPageUrl))
+        {
+            NavigateUri = releases
+        };
+        link.RequestNavigate += (_, args) =>
+        {
+            OpenPage(args.Uri.AbsoluteUri);
+            args.Handled = true;
+        };
+
+        var message = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            Inlines =
+            {
+                new Run(UpdateVerificationException.PlainSentence),
+                new LineBreak(),
+                new LineBreak(),
+                new Run("Download the installer from the releases page:"),
+                new LineBreak(),
+                link
+            }
+        };
+        var open = new Button
+        {
+            Content = "Open releases page",
+            Margin = new Thickness(0, 0, 8, 0),
+            Padding = new Thickness(12, 6, 12, 6),
+            IsDefault = true
+        };
+        var close = new Button
+        {
+            Content = "Close",
+            Padding = new Thickness(12, 6, 12, 6),
+            IsCancel = true
+        };
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 16, 0, 0)
+        };
+        buttons.Children.Add(open);
+        buttons.Children.Add(close);
+        var window = new Window
+        {
+            Title = ProductName.Name,
+            Width = 480,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+            Owner = _owner,
+            Content = new StackPanel
+            {
+                Margin = new Thickness(20),
+                Children = { message, buttons }
+            }
+        };
+        open.Click += (_, _) =>
+        {
+            OpenPage(UpdateRelease.ReleasesPageUrl);
+            window.Close();
+        };
+        close.Click += (_, _) => window.Close();
+        window.ShowDialog();
     }
 
     private static void StartInstaller(string path)
@@ -230,7 +313,7 @@ public static class UpdatePrompt
         };
         var detail = status.CanInstall
             ? "You are on " + status.Current + ". Update now downloads " + status.AssetName
-                + ", checks its size and checksum, and runs the installer. Windows may ask for administrator approval."
+                + ", checks its size and checksum, checks the checksum again before the installer starts, and runs it only when the checksum matches. If the checksum cannot be verified, the download is deleted and the installer is not started. Windows may ask for administrator approval."
             : "You are on " + status.Current + ". This copy was started from source, so it will not run the installer. Open the release page to download it.";
         var buttons = new StackPanel
         {
