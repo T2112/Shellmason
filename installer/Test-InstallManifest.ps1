@@ -26,6 +26,19 @@ trap {
     exit 1
 }
 
+function Get-Sha256([string] $Path) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+    try {
+        $hash = $sha.ComputeHash($stream)
+    }
+    finally {
+        $stream.Dispose()
+        $sha.Dispose()
+    }
+    return ([System.BitConverter]::ToString($hash)).Replace("-", "").ToLowerInvariant()
+}
+
 $expected = @{}
 foreach ($line in @(Get-Content -LiteralPath $ManifestPath)) {
     $line = $line.Trim()
@@ -48,7 +61,7 @@ foreach ($rel in ($expected.Keys | Sort-Object)) {
         $problems.Add("missing $rel")
         continue
     }
-    $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+    $hash = Get-Sha256 $path
     if ($hash -ne $expected[$rel]) {
         $problems.Add("mismatch $rel")
     }
@@ -59,8 +72,8 @@ if (-not (Test-Path -LiteralPath $installedManifest -PathType Leaf)) {
     $problems.Add("missing InstallManifest.txt")
 }
 elseif ((Resolve-Path -LiteralPath $installedManifest).Path -ne (Resolve-Path -LiteralPath $ManifestPath).Path) {
-    $installedHash = (Get-FileHash -LiteralPath $installedManifest -Algorithm SHA256).Hash
-    $shippedHash = (Get-FileHash -LiteralPath $ManifestPath -Algorithm SHA256).Hash
+    $installedHash = Get-Sha256 $installedManifest
+    $shippedHash = Get-Sha256 $ManifestPath
     if ($installedHash -ne $shippedHash) {
         $problems.Add("mismatch InstallManifest.txt")
     }
