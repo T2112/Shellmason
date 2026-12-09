@@ -175,8 +175,10 @@ public class RepositoryPresentationTests
             @"elevated-host\PsGuiBuilder.Core.dll",
         };
 
+        var installDelete = setup[setup.IndexOf("[InstallDelete]", StringComparison.Ordinal)..setup.IndexOf("[Run]", StringComparison.Ordinal)];
+        Assert.DoesNotContain("{app}\\PsGuiBuilder.exe", installDelete, StringComparison.Ordinal);
         foreach (var name in removed)
-            Assert.Contains("Type: files; Name: \"{app}\\" + name + "\"", setup, StringComparison.Ordinal);
+            Assert.Contains("DeleteFile(ExpandConstant('{app}\\" + name + "'));", setup, StringComparison.Ordinal);
 
         Assert.DoesNotContain("{app}\\PsGuiBuilder.installed", setup, StringComparison.Ordinal);
         Assert.DoesNotContain("Type: files; Name: \"{app}\\elevated-host\\Shellmason.ElevatedHost.exe\"", setup, StringComparison.Ordinal);
@@ -230,7 +232,15 @@ public class RepositoryPresentationTests
         Assert.Contains("return \"/LOG=\"", updater, StringComparison.Ordinal);
         Assert.Contains("AbortedArgument = \"--update-aborted\"", updater, StringComparison.Ordinal);
         Assert.DoesNotContain("/DIR=", updater, StringComparison.Ordinal);
-        Assert.Contains("placeholder: \"0.5.1\"", Read(".github/ISSUE_TEMPLATE/bug_report.yml"), StringComparison.Ordinal);
+        Assert.Contains("placeholder: \"0.5.2\"", Read(".github/ISSUE_TEMPLATE/bug_report.yml"), StringComparison.Ordinal);
+        Assert.Contains("Filename: \"{app}\\Shellmason.exe\"; Description: \"Launch Shellmason\"", setup, StringComparison.Ordinal);
+        Assert.Contains("skipifsilent runasoriginaluser", setup, StringComparison.Ordinal);
+        Assert.Contains("function ShouldOfferLaunch: Boolean;", setup, StringComparison.Ordinal);
+        Assert.Contains("procedure LaunchAfterSilentSuccess;", setup, StringComparison.Ordinal);
+        Assert.Contains("mscordaccore_*.dll", setup, StringComparison.Ordinal);
+        Assert.Contains("User Pinned\\TaskBar", setup, StringComparison.Ordinal);
+        Assert.Contains("procedure CurUninstallStepChanged", setup, StringComparison.Ordinal);
+        Assert.DoesNotContain("unins000.dat", setup, StringComparison.Ordinal);
 
         Assert.Contains("elevated-host\", \"Shellmason.ElevatedHost.exe\"", runner, StringComparison.Ordinal);
         Assert.Contains("\"Shellmason.\" + Guid.NewGuid()", runner, StringComparison.Ordinal);
@@ -272,14 +282,15 @@ public class RepositoryPresentationTests
                 File.WriteAllText(path, "bin");
             }
 
+            Assert.True(File.Exists(Path.Combine(root, "PsGuiBuilder.exe")));
             foreach (var line in setup.Split('\n'))
             {
-                const string marker = "Type: files; Name: \"{app}\\";
+                const string marker = "DeleteFile(ExpandConstant('{app}\\";
                 var trimmed = line.Trim();
-                if (!trimmed.StartsWith(marker, StringComparison.Ordinal) || !trimmed.EndsWith("\"", StringComparison.Ordinal))
+                if (!trimmed.StartsWith(marker, StringComparison.Ordinal) || !trimmed.EndsWith("'));", StringComparison.Ordinal))
                     continue;
 
-                var relative = trimmed[marker.Length..^1].Replace('\\', Path.DirectorySeparatorChar);
+                var relative = trimmed[marker.Length..^"'));".Length].Replace('\\', Path.DirectorySeparatorChar);
                 var path = Path.Combine(root, relative);
                 if (File.Exists(path))
                     File.Delete(path);

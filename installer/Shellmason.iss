@@ -73,40 +73,37 @@ Name: "{group}\{#AppName}"; Filename: "{app}\Shellmason.exe"; IconFilename: "{ap
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\Shellmason.exe"; IconFilename: "{app}\Shellmason.exe"; Tasks: desktopicon
 
+; Old program files are not deleted here. [InstallDelete] runs before the new files are
+; committed, and Inno does not restore those deletions if a later copy fails.
+; DeleteOldProgramFiles runs only after ssPostInstall.
 [InstallDelete]
 Type: files; Name: "{autoprograms}\PowerShell GUI Command Builder\*.lnk"
 Type: files; Name: "{autodesktop}\PowerShell GUI Command Builder.lnk"
 Type: dirifempty; Name: "{autoprograms}\PowerShell GUI Command Builder"
-; Previous program file, then the PsGuiBuilder.* assemblies shipped in 0.5.0.
-; PsGuiBuilder.installed is not listed. Installed copies still look for that marker.
-Type: files; Name: "{app}\PsGuiBuilder.exe"
-Type: files; Name: "{app}\PsGuiBuilder.dll"
-Type: files; Name: "{app}\PsGuiBuilder.deps.json"
-Type: files; Name: "{app}\PsGuiBuilder.runtimeconfig.json"
-Type: files; Name: "{app}\PsGuiBuilder.Core.dll"
-Type: files; Name: "{app}\PsGuiBuilder.PowerShell.dll"
-Type: files; Name: "{app}\PsGuiBuilder.ElevatedHost.exe"
-Type: files; Name: "{app}\PsGuiBuilder.ElevatedHost.dll"
-Type: files; Name: "{app}\PsGuiBuilder.ElevatedHost.deps.json"
-Type: files; Name: "{app}\PsGuiBuilder.ElevatedHost.runtimeconfig.json"
-Type: files; Name: "{app}\elevated-host\PsGuiBuilder.ElevatedHost.exe"
-Type: files; Name: "{app}\elevated-host\PsGuiBuilder.ElevatedHost.dll"
-Type: files; Name: "{app}\elevated-host\PsGuiBuilder.ElevatedHost.deps.json"
-Type: files; Name: "{app}\elevated-host\PsGuiBuilder.ElevatedHost.runtimeconfig.json"
-Type: files; Name: "{app}\elevated-host\PsGuiBuilder.Core.dll"
+
+[Run]
+; Shown on the finish page when this run closed the program. Checked by default.
+; skipifsilent: a silent update is started from DeinitializeSetup instead, once.
+Filename: "{app}\Shellmason.exe"; Description: "Launch Shellmason"; Flags: nowait postinstall skipifsilent runasoriginaluser; Check: ShouldOfferLaunch
 
 [Code]
-var
-  InstallCompleted: Boolean;
-  ClosedRunningApps: Boolean;
-
 const
+  MaxOldRuntime = 32;
   CloseStillRunning =
     'PsGuiBuilder.exe or Shellmason.exe is still running from the install folder. ' +
     'Close it, then run this setup again. Setup did not change the installed files.';
   CloseCheckFailed =
     'Could not check whether PsGuiBuilder.exe or Shellmason.exe is running from the install folder. ' +
     'Setup stopped so the installed files are left as they are.';
+
+var
+  InstallCompleted: Boolean;
+  ClosedRunningApps: Boolean;
+  OldRuntimeCount: Integer;
+  OldRuntimeName: array[1..MaxOldRuntime] of String;
+  OldRuntimeLow: array[1..MaxOldRuntime] of DWORD;
+  OldRuntimeHigh: array[1..MaxOldRuntime] of DWORD;
+  OldRuntimeSize: array[1..MaxOldRuntime] of DWORD;
 
 function PowershellExe: String;
 begin
@@ -232,13 +229,172 @@ begin
   end;
 end;
 
+function ShouldOfferLaunch: Boolean;
+begin
+  Result := ClosedRunningApps;
+end;
+
+procedure DeleteOldProgramFiles;
+begin
+  // Only after the new files are committed. A failed copy rolls back those files
+  // and still leaves PsGuiBuilder.exe here to run.
+  DeleteFile(ExpandConstant('{app}\PsGuiBuilder.exe'));
+  DeleteFile(ExpandConstant('{app}\PsGuiBuilder.dll'));
+  DeleteFile(ExpandConstant('{app}\PsGuiBuilder.deps.json'));
+  DeleteFile(ExpandConstant('{app}\PsGuiBuilder.runtimeconfig.json'));
+  DeleteFile(ExpandConstant('{app}\PsGuiBuilder.Core.dll'));
+  DeleteFile(ExpandConstant('{app}\PsGuiBuilder.PowerShell.dll'));
+  DeleteFile(ExpandConstant('{app}\PsGuiBuilder.ElevatedHost.exe'));
+  DeleteFile(ExpandConstant('{app}\PsGuiBuilder.ElevatedHost.dll'));
+  DeleteFile(ExpandConstant('{app}\PsGuiBuilder.ElevatedHost.deps.json'));
+  DeleteFile(ExpandConstant('{app}\PsGuiBuilder.ElevatedHost.runtimeconfig.json'));
+  DeleteFile(ExpandConstant('{app}\elevated-host\PsGuiBuilder.ElevatedHost.exe'));
+  DeleteFile(ExpandConstant('{app}\elevated-host\PsGuiBuilder.ElevatedHost.dll'));
+  DeleteFile(ExpandConstant('{app}\elevated-host\PsGuiBuilder.ElevatedHost.deps.json'));
+  DeleteFile(ExpandConstant('{app}\elevated-host\PsGuiBuilder.ElevatedHost.runtimeconfig.json'));
+  DeleteFile(ExpandConstant('{app}\elevated-host\PsGuiBuilder.Core.dll'));
+end;
+
+procedure RememberRuntimeFile(const FileName: String; const WriteTime: TFileTime; SizeLow: DWORD);
+begin
+  if OldRuntimeCount >= MaxOldRuntime then
+    exit;
+  OldRuntimeCount := OldRuntimeCount + 1;
+  OldRuntimeName[OldRuntimeCount] := FileName;
+  OldRuntimeLow[OldRuntimeCount] := WriteTime.dwLowDateTime;
+  OldRuntimeHigh[OldRuntimeCount] := WriteTime.dwHighDateTime;
+  OldRuntimeSize[OldRuntimeCount] := SizeLow;
+end;
+
+procedure SnapshotRuntimeMask(const Mask: String);
+var
+  Found: TFindRec;
+begin
+  if not FindFirst(Mask, Found) then
+    exit;
+  try
+    repeat
+      RememberRuntimeFile(Found.Name, Found.LastWriteTime, Found.SizeLow);
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+procedure SnapshotOldRuntime;
+begin
+  OldRuntimeCount := 0;
+  SnapshotRuntimeMask(ExpandConstant('{app}\mscordaccore_*.dll'));
+  SnapshotRuntimeMask(ExpandConstant('{app}\mscordbi_*.dll'));
+end;
+
+procedure RemoveUnreplacedRuntime;
+var
+  Index: Integer;
+  Path: String;
+  Found: TFindRec;
+begin
+  for Index := 1 to OldRuntimeCount do
+  begin
+    Path := ExpandConstant('{app}\') + OldRuntimeName[Index];
+    if not FindFirst(Path, Found) then
+      continue;
+    try
+      if (Found.SizeLow = OldRuntimeSize[Index]) and
+         (Found.LastWriteTime.dwLowDateTime = OldRuntimeLow[Index]) and
+         (Found.LastWriteTime.dwHighDateTime = OldRuntimeHigh[Index]) then
+        DeleteFile(Path);
+    finally
+      FindClose(Found);
+    end;
+  end;
+end;
+
+function TaskbarPinDir: String;
+begin
+  Result := ExpandConstant('{userappdata}\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar');
+end;
+
+procedure RetargetTaskbarPin(const LnkPath, OldExe, NewExe: String);
+var
+  Shell, Link: Variant;
+  Target: String;
+begin
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Link := Shell.CreateShortcut(LnkPath);
+    Target := Link.TargetPath;
+    if CompareText(Target, OldExe) = 0 then
+    begin
+      Link.TargetPath := NewExe;
+      Link.WorkingDirectory := ExtractFileDir(NewExe);
+      Link.IconLocation := NewExe;
+      Link.Save;
+    end;
+  except
+  end;
+end;
+
+procedure RemoveTaskbarPin(const LnkPath, ExeA, ExeB: String);
+var
+  Shell, Link: Variant;
+  Target: String;
+begin
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Link := Shell.CreateShortcut(LnkPath);
+    Target := Link.TargetPath;
+    if (CompareText(Target, ExeA) = 0) or (CompareText(Target, ExeB) = 0) then
+      DeleteFile(LnkPath);
+  except
+  end;
+end;
+
+procedure ForEachTaskbarPin(const OldExe, NewExe: String; Remove: Boolean);
+var
+  Found: TFindRec;
+  Dir, Path: String;
+begin
+  Dir := TaskbarPinDir;
+  if not FindFirst(Dir + '\*.lnk', Found) then
+    exit;
+  try
+    repeat
+      Path := Dir + '\' + Found.Name;
+      if Remove then
+        RemoveTaskbarPin(Path, OldExe, NewExe)
+      else
+        RetargetTaskbarPin(Path, OldExe, NewExe);
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  if CurStep = ssInstall then
+    SnapshotOldRuntime;
   if CurStep = ssPostInstall then
   begin
     InstallCompleted := True;
+    DeleteOldProgramFiles;
+    RemoveUnreplacedRuntime;
+    ForEachTaskbarPin(
+      ExpandConstant('{app}\PsGuiBuilder.exe'),
+      ExpandConstant('{app}\Shellmason.exe'),
+      False);
     SeedUserCommandTree();
   end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    ForEachTaskbarPin(
+      ExpandConstant('{app}\PsGuiBuilder.exe'),
+      ExpandConstant('{app}\Shellmason.exe'),
+      True);
 end;
 
 function AppStillRunning: Boolean;
@@ -297,7 +453,24 @@ begin
   ExecAsOriginalUser(Exe, Params, '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
+procedure LaunchAfterSilentSuccess;
+var
+  Code: Integer;
+begin
+  if AppStillRunning then
+    exit;
+  if not FileExists(ExpandConstant('{app}\Shellmason.exe')) then
+    exit;
+  ExecAsOriginalUser(ExpandConstant('{app}\Shellmason.exe'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
+end;
+
 procedure DeinitializeSetup;
 begin
+  if InstallCompleted then
+  begin
+    if WizardSilent then
+      LaunchAfterSilentSuccess;
+    exit;
+  end;
   RelaunchExistingApp;
 end;

@@ -2,6 +2,15 @@
 
 Versions follow the `VERSION` file. A `v*` tag on that version publishes the GitHub Release. Each section is what shipped in that version.
 
+## 0.5.2
+
+- A failed upgrade no longer deletes `PsGuiBuilder.exe` before the new files are committed. If that copy fails, the previous version is still on disk and setup starts it again, not as administrator. `PsGuiBuilder.exe` is removed only after the new files are in place.
+- A silent update from inside the app ends with one `Shellmason.exe` window. That updater still uses its silent flags and does not pass a directory.
+- When you run setup yourself and it had to close the program, the finish page offers Launch Shellmason, and that box starts checked.
+- After a successful upgrade, `mscordaccore_*.dll` and `mscordbi_*.dll` files that the new install did not replace are removed. `unins000.dat` stays, because it is the uninstall database.
+- A taskbar shortcut in the current user's pinned folder that opens `PsGuiBuilder.exe` is pointed at `Shellmason.exe`. Uninstall removes a pin in that folder that opens the installed program. A pin Windows stored somewhere else, or any other shortcut you made, still has to be pinned again to `Shellmason.exe`.
+- The release file stays `Shellmason-Setup-<version>.exe` with a `.sha256` beside it.
+
 ## 0.5.1
 
 - Projects, folders, assembly names, and C# namespaces are Shellmason. The elevated helper is `Shellmason.ElevatedHost.exe`, started from `elevated-host`. A command lookup sets `SHELLMASON_COMMAND` only for that probe.
