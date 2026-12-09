@@ -29,6 +29,11 @@ public class ChangelogTests
         Assert.Contains("%APPDATA%\\PsGuiBuilder", release, StringComparison.Ordinal);
         Assert.Contains("`PSGUIBUILDER_SHELL` is still read when `SHELLMASON_SHELL` is not set.", release, StringComparison.Ordinal);
         Assert.Contains("Shellmason-Setup-<version>.exe", release, StringComparison.Ordinal);
+        Assert.Contains("0.3.0 and 0.4.0 can install this update from inside the app", release, StringComparison.Ordinal);
+        Assert.Contains("That folder name is cosmetic.", release, StringComparison.Ordinal);
+        Assert.Contains("taskbar pin", release, StringComparison.Ordinal);
+        Assert.Contains("pinned again to `Shellmason.exe`", release, StringComparison.Ordinal);
+        Assert.Contains("do not create a named mutex", release, StringComparison.Ordinal);
         Assert.DoesNotContain("ps-gui-builder", release, StringComparison.OrdinalIgnoreCase);
 
         var notes = Changelog.ReleaseNotes(changelog, version);

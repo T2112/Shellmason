@@ -179,7 +179,22 @@ public class RepositoryPresentationTests
             Assert.Contains("Type: files; Name: \"{app}\\" + name + "\"", setup, StringComparison.Ordinal);
 
         Assert.DoesNotContain("{app}\\PsGuiBuilder.installed", setup, StringComparison.Ordinal);
-        Assert.DoesNotContain("Shellmason.ElevatedHost.exe", setup, StringComparison.Ordinal);
+        Assert.DoesNotContain("Type: files; Name: \"{app}\\elevated-host\\Shellmason.ElevatedHost.exe\"", setup, StringComparison.Ordinal);
+        Assert.DoesNotContain("Type: files; Name: \"{app}\\Shellmason.ElevatedHost.exe\"", setup, StringComparison.Ordinal);
+        Assert.DoesNotContain("AppMutex=", setup, StringComparison.Ordinal);
+        Assert.Contains("do not create a named mutex", setup, StringComparison.Ordinal);
+        Assert.Contains("function PrepareToInstall(var NeedsRestart: Boolean): String;", setup, StringComparison.Ordinal);
+        Assert.Contains("ExtractTemporaryFile('Close-InstalledShellmason.ps1')", setup, StringComparison.Ordinal);
+        Assert.Contains("WizardSilent", setup, StringComparison.Ordinal);
+        Assert.Contains("Setup did not change the installed files.", setup, StringComparison.Ordinal);
+        var closer = Read("installer/Close-InstalledShellmason.ps1");
+        Assert.Contains("Join-Path $root \"PsGuiBuilder.exe\"", closer, StringComparison.Ordinal);
+        Assert.Contains("Join-Path $root \"Shellmason.exe\"", closer, StringComparison.Ordinal);
+        Assert.Contains("Join-Path $root \"elevated-host\\PsGuiBuilder.ElevatedHost.exe\"", closer, StringComparison.Ordinal);
+        Assert.Contains("Join-Path $root \"elevated-host\\Shellmason.ElevatedHost.exe\"", closer, StringComparison.Ordinal);
+        Assert.Contains("CloseMainWindow", closer, StringComparison.Ordinal);
+        Assert.Contains("Stop-Process -Id $live.Id -Force", closer, StringComparison.Ordinal);
+        Assert.Contains("[ValidateSet(\"List\", \"Close\")]", closer, StringComparison.Ordinal);
         Assert.Contains("{autoprograms}\\PowerShell GUI Command Builder\\*.lnk", setup, StringComparison.Ordinal);
         Assert.Contains("{autodesktop}\\PowerShell GUI Command Builder.lnk", setup, StringComparison.Ordinal);
         Assert.Contains("{userappdata}\\PsGuiBuilder\\command-tree.json", setup, StringComparison.Ordinal);

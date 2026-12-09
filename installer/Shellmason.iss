@@ -66,6 +66,7 @@ Name: desktopicon; Description: "Create a desktop shortcut"; GroupDescription: "
 
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.pdb"
+Source: "Close-InstalledShellmason.ps1"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\Shellmason.exe"; IconFilename: "{app}\Shellmason.exe"
@@ -95,6 +96,90 @@ Type: files; Name: "{app}\elevated-host\PsGuiBuilder.ElevatedHost.runtimeconfig.
 Type: files; Name: "{app}\elevated-host\PsGuiBuilder.Core.dll"
 
 [Code]
+const
+  CloseStillRunning =
+    'PsGuiBuilder.exe or Shellmason.exe is still running from the install folder. ' +
+    'Close it, then run this setup again. Setup did not change the installed files.';
+  CloseCheckFailed =
+    'Could not check whether PsGuiBuilder.exe or Shellmason.exe is running from the install folder. ' +
+    'Setup stopped so the installed files are left as they are.';
+
+function PowershellExe: String;
+begin
+  Result := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+end;
+
+function QuoteArg(const Value: String): String;
+begin
+  Result := '"' + Value + '"';
+end;
+
+function RunInstalledAppScript(const AppDir, Mode, ListPath: String; var ResultCode: Integer): Boolean;
+var
+  Params: String;
+begin
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' +
+    QuoteArg(ExpandConstant('{tmp}\Close-InstalledShellmason.ps1')) +
+    ' -AppDir ' + QuoteArg(AppDir) +
+    ' -Mode ' + Mode +
+    ' -ListPath ' + QuoteArg(ListPath);
+  Result := Exec(PowershellExe, Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+function ListHasRunningApps(const ListPath: String): Boolean;
+var
+  Text: AnsiString;
+begin
+  Result := LoadStringFromFile(ListPath, Text) and (Trim(String(Text)) <> '');
+end;
+
+// 0.3.0 and this version do not create a named mutex, so AppMutex cannot see a running copy.
+// Restart Manager does not close a file that is only in [InstallDelete]. This runs first and
+// closes PsGuiBuilder.exe or Shellmason.exe when that process was started from the install folder.
+// A wizard asks. /VERYSILENT (WizardSilent) closes them. If one is still running, setup stops.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  AppDir, ListPath: String;
+  Code, Answer: Integer;
+begin
+  Result := '';
+  NeedsRestart := False;
+  AppDir := ExpandConstant('{app}');
+  ListPath := ExpandConstant('{tmp}\shellmason-running.txt');
+  try
+    ExtractTemporaryFile('Close-InstalledShellmason.ps1');
+  except
+    Result := CloseCheckFailed;
+    exit;
+  end;
+  if (not RunInstalledAppScript(AppDir, 'List', ListPath, Code)) or (Code <> 0) then
+  begin
+    Result := CloseCheckFailed;
+    exit;
+  end;
+  if not ListHasRunningApps(ListPath) then
+    exit;
+  if not WizardSilent then
+  begin
+    Answer := MsgBox(
+      'Shellmason is running from ' + AppDir + '.' + #13#10 +
+      'Close it so the upgrade can replace PsGuiBuilder.exe and Shellmason.exe?',
+      mbConfirmation, MB_YESNO);
+    if Answer <> IDYES then
+    begin
+      Result := CloseStillRunning;
+      exit;
+    end;
+  end;
+  if (not RunInstalledAppScript(AppDir, 'Close', ListPath, Code)) or (Code <> 0) then
+  begin
+    Result := CloseStillRunning;
+    exit;
+  end;
+  if (not RunInstalledAppScript(AppDir, 'List', ListPath, Code)) or (Code <> 0) or ListHasRunningApps(ListPath) then
+    Result := CloseStillRunning;
+end;
+
 procedure SeedUserCommandTree();
 var
   UserFile, LegacyFile, DefaultFile, LinkPath: String;
