@@ -74,7 +74,10 @@ public class ChangelogTests
         Assert.Contains("self-contained win-x64", first, StringComparison.Ordinal);
         Assert.Null(Changelog.Section(changelog, "0.9.0"));
         Assert.Null(Changelog.ReleaseNotes(changelog, "9.9.9"));
-        Assert.DoesNotContain("## Unreleased", changelog, StringComparison.Ordinal);
+        Assert.Contains("## Unreleased / maintenance", changelog, StringComparison.Ordinal);
+        Assert.DoesNotContain("Unreleased", release, StringComparison.Ordinal);
+        Assert.DoesNotContain("Unreleased", notes, StringComparison.Ordinal);
+        Assert.Null(Changelog.Section(changelog, "Unreleased"));
     }
 
     [Fact]

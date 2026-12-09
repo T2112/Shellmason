@@ -1,6 +1,10 @@
 # Changelog
 
-Versions follow the `VERSION` file. A `v*` tag on that version publishes the GitHub Release. Each section is what shipped in that version.
+Versions follow the `VERSION` file. A `v*` tag on that version publishes the GitHub Release. Each version section is what shipped in that version. Unreleased / maintenance is not a release.
+
+## Unreleased / maintenance
+
+- Actions artifact storage was over the account quota, so artifact uploads were refused. Workflow artifacts are kept for 7 days. The installer upload sets `retention-days: 7`. `.github/workflows/cleanup-artifacts.yml` runs every Monday and can be run by hand. It deletes workflow-run artifacts older than the chosen number of days (default 7). It does not delete releases, tags, caches, workflow runs, or logs.
 
 ## 0.5.0
 
