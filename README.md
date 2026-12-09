@@ -49,7 +49,7 @@ Download the latest installer from [the GitHub releases page](https://github.com
 
 The installer is not Authenticode-signed. Windows SmartScreen may say that it protected your PC and that the publisher is unrecognized. That is the usual prompt for an unsigned download that Windows has not seen often. If you trust this repository, choose **More info**, then **Run anyway**. To check the file first, compare `Get-FileHash` of the `.exe` (SHA256) with the published `.sha256` file.
 
-The setup program shows [OWNERSHIP.md](OWNERSHIP.md), then [LICENSE](LICENSE). It installs a new copy to `C:\Program Files\Shellmason`, registers an uninstaller, adds a Start menu shortcut named Shellmason, and offers an optional desktop shortcut. The program file is `Shellmason.exe`. An upgrade keeps the folder it was already installed in, because the installer id is unchanged, and it removes `PsGuiBuilder.exe` from that folder. The shortcuts the installer created then point at `Shellmason.exe`. Open Shellmason from the Start menu after updating. Publisher and copyright name Thomas Schueler, personal project.
+The setup program shows [OWNERSHIP.md](OWNERSHIP.md), then [LICENSE](LICENSE). A new install goes to `C:\Program Files\Shellmason`, registers one uninstaller, adds a Start menu shortcut named Shellmason, and offers an optional desktop shortcut. The program file is `Shellmason.exe`. An upgrade keeps the same installer id and the folder already in use. A 0.3.0 copy in `C:\Program Files\PsGuiBuilder` stays there, and the directory page is not shown, so a second copy is not created. It removes the previous `PsGuiBuilder.exe`, `PsGuiBuilder.dll`, `PsGuiBuilder.Core.dll`, `PsGuiBuilder.PowerShell.dll`, and `PsGuiBuilder.ElevatedHost.exe` (including the copy under `elevated-host`) from that folder. The shortcuts then point at `Shellmason.exe` in that folder. The elevated helper is `Shellmason.ElevatedHost.exe`. When you run setup yourself and it had to close the program, the finish page offers Launch Shellmason, checked by default. That box is shown only when this run closed the program. It is not shown when the program was already closed. A silent update from inside the app opens one window. Shellmason 0.3.0, 0.4.0, and 0.5.0 download setup to a `%TEMP%\Shellmason-update-<id>` folder, pass `/CLOSEAPPLICATIONS`, and quit before setup looks for them. That folder has to be the temp folder of the user who started the update. That is enough for setup to open one window. Shellmason 0.5.1 and later also pass `/RELAUNCH`. A silent install from any other folder stays silent. If the previous files cannot be put back, setup does not start the previous program. It shows a window that names the setup log and `%ProgramFiles%\Shellmason.upgrade-backup`. A silent update shows that window as the user who started setup, and setup does not wait for OK. The copy used to put the previous files back is `%ProgramFiles%\Shellmason.upgrade-backup`. The backup is removed only after the installed files match the manifest. If they do not, setup puts the previous files back, points the shortcuts at that program, sets the installed version back, leaves the backup, and exits with code 5. If PowerShell cannot run that check, setup does not claim the install was verified. Reinstall Shellmason from the setup file by hand. The backup is left at `%ProgramFiles%\Shellmason.upgrade-backup`. A backup left in `%ProgramData%\Shellmason\upgrade-backup` is ignored. Shortcuts and the uninstall entry are not part of that copy. Open Shellmason from the Start menu after a silent install you started yourself. Publisher and copyright name Thomas Schueler, personal project.
 
 The Program Files copy of `command-tree.json` is the default. The first launch copies it to `%APPDATA%\Shellmason\command-tree.json` when that file is not already there, and uses that file from then on. If `%APPDATA%\PsGuiBuilder` already has JSON files, the first launch copies the ones that are not in the Shellmason folder yet, including `command-tree.json`, and leaves the old folder in place. Edit the Shellmason copy. An upgrade replaces the Program Files default and does not overwrite the AppData file. **Load new default commands** adds commands that are in the new default and missing from your AppData copy. It leaves entries you already have, including edits, as they are. Delete the AppData file to seed a new copy from the upgraded default. `--tree path\to\command-tree.json` overrides both. A dev build does not create the AppData file unless it is already there.
 
@@ -91,7 +91,7 @@ If a command needs a module that is not installed, Shellmason says what it will 
 The long version is [ARCHITECTURE.md](ARCHITECTURE.md). What the code does:
 
 - `command-tree.json` drives the menus and the sentence. Adding a favorite does not require a UI change. Menu search is fuzzy: each typed word must match within a small edit distance, and a transposition counts as one edit.
-- The window stays `asInvoker`. A command that needs a local administrator starts `PsGuiBuilder.ElevatedHost` with the `runas` verb. Console output comes back on a named pipe whose access list is the current user and Administrators. The script is sent through the pipe, not placed on the command line.
+- The window stays `asInvoker`. A command that needs a local administrator starts `Shellmason.ElevatedHost.exe` with the `runas` verb. Console output comes back on a named pipe whose access list is the current user and Administrators. The script is sent through the pipe, not placed on the command line.
 - A secret is shown as `***` in the preview. It is not written into the command tree, the preview, or a script file. It is handed to the PowerShell process on standard input as a `ConvertTo-SecureString` prologue. The credential dialog starts empty on every run, and that password is discarded when the run ends.
 - The first launch copies JSON from `%APPDATA%\PsGuiBuilder` into `%APPDATA%\Shellmason` when the new file is missing, and leaves the old folder. **Load new default commands** adds entries that are in the new default and missing from the user file.
 - Installed commands come from `Get-Module -ListAvailable` and `Get-Command`, cached per shell (PowerShell 7 or Windows PowerShell 5.1). The form uses parameter sets, types, mandatory flags, `ValidateSet` choices, and the `Get-Help` synopsis. Shellmason does not call `Update-Help`.
@@ -120,15 +120,15 @@ The source repository is [T2112/Shellmason](https://github.com/T2112/Shellmason)
 From the repository root on Windows:
 
 ```powershell
-dotnet test PsGuiBuilder.sln
-dotnet run --project src/PsGuiBuilder
+dotnet test Shellmason.sln
+dotnet run --project src/Shellmason
 .\installer\build.ps1
 ```
 
 `dotnet test` builds the WPF app, the elevated helper, and the test project, then runs the tests. On Linux, build and run the core tests only:
 
 ```bash
-dotnet test tests/PsGuiBuilder.Tests/PsGuiBuilder.Tests.csproj
+dotnet test tests/Shellmason.Tests/Shellmason.Tests.csproj
 ```
 
 `installer\build.ps1` publishes a self-contained win-x64 build, including `command-tree.json`, and writes `artifacts\Shellmason-Setup-<version>.exe` plus a `.sha256`. The version comes from the `VERSION` file.

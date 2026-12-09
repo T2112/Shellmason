@@ -1,0 +1,21 @@
+<!--
+  Personal project by Thomas Schueler.
+  Developed on personal time using personal equipment.
+  Not related to any employment.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>Shellmason.PowerShell</RootNamespace>
+    <AssemblyName>Shellmason.PowerShell</AssemblyName>
+    <Description>Personal in-process PowerShell host for Shellmason.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Shellmason.Core\Shellmason.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.PowerShell.SDK" Version="7.4.20" />
+  </ItemGroup>
+</Project>

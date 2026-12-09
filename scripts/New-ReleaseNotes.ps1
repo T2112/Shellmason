@@ -4,7 +4,7 @@
 #
 # Build the GitHub Release body for one version: the matching CHANGELOG.md
 # section, then the ownership note. The note matches
-# PsGuiBuilder.Core.Updates.Changelog.OwnershipNote. The heading pattern matches
+# Shellmason.Core.Updates.Changelog.OwnershipNote. The heading pattern matches
 # Changelog.HeadingPattern. This script does not publish a release.
 
 [CmdletBinding()]

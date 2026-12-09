@@ -16,7 +16,7 @@ if (Test-Path $publish) {
 }
 
 Write-Host "Publishing Shellmason $version (self-contained win-x64)"
-dotnet publish (Join-Path $root "src\PsGuiBuilder\PsGuiBuilder.csproj") `
+dotnet publish (Join-Path $root "src\Shellmason\Shellmason.csproj") `
     --configuration Release `
     --runtime win-x64 `
     --self-contained true `
@@ -27,8 +27,8 @@ dotnet publish (Join-Path $root "src\PsGuiBuilder\PsGuiBuilder.csproj") `
 if ($LASTEXITCODE -ne 0) { throw "Publishing Shellmason failed." }
 
 $hostOut = Join-Path $publish "elevated-host"
-Write-Host "Publishing PsGuiBuilder.ElevatedHost (self-contained win-x64)"
-dotnet publish (Join-Path $root "src\PsGuiBuilder.ElevatedHost\PsGuiBuilder.ElevatedHost.csproj") `
+Write-Host "Publishing Shellmason.ElevatedHost (self-contained win-x64)"
+dotnet publish (Join-Path $root "src\Shellmason.ElevatedHost\Shellmason.ElevatedHost.csproj") `
     --configuration Release `
     --runtime win-x64 `
     --self-contained true `
@@ -36,12 +36,12 @@ dotnet publish (Join-Path $root "src\PsGuiBuilder.ElevatedHost\PsGuiBuilder.Elev
     -p:DebugSymbols=false `
     -p:DebugType=None `
     --output $hostOut
-if ($LASTEXITCODE -ne 0) { throw "Publishing PsGuiBuilder.ElevatedHost failed." }
+if ($LASTEXITCODE -ne 0) { throw "Publishing Shellmason.ElevatedHost failed." }
 
 @(
     (Join-Path $publish "Shellmason.exe"),
     (Join-Path $publish "command-tree.json"),
-    (Join-Path $hostOut "PsGuiBuilder.ElevatedHost.exe")
+    (Join-Path $hostOut "Shellmason.ElevatedHost.exe")
 ) | ForEach-Object {
     if (-not (Test-Path $_)) { throw "Publish output is missing $_." }
 }
@@ -56,6 +56,35 @@ Version $version
 
 Get-ChildItem $publish -Recurse -Filter *.pdb | Remove-Item -Force
 
+# Names the upgrade may leave behind only when they are not in this publish.
+$keepNames = Get-ChildItem -LiteralPath $publish -Recurse -File | Where-Object {
+    $_.Name -like "mscordaccore_*.dll" -or $_.Name -like "mscordbi_*.dll"
+} | ForEach-Object { $_.Name } | Sort-Object -Unique
+$keepFile = Join-Path $PSScriptRoot "RuntimeKeep.txt"
+Set-Content -LiteralPath $keepFile -Value ($keepNames -join "`r`n") -Encoding ascii
+Write-Host "Wrote $($keepNames.Count) runtime keep names to $keepFile"
+
+# Every file the installer copies into {app}. InstallManifest.txt is copied too,
+# and setup compares that copy to this file, so the list does not include itself.
+$manifestLines = New-Object System.Collections.Generic.List[string]
+Get-ChildItem -LiteralPath $publish -Recurse -File | Sort-Object FullName | ForEach-Object {
+    $full = $_.FullName
+    $prefix = $publish.TrimEnd('\') + '\'
+    if (-not $full.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Publish file is outside the publish folder: $full"
+    }
+    $rel = $full.Substring($prefix.Length)
+    $hash = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLowerInvariant()
+    $manifestLines.Add("$hash  $rel")
+}
+if ($manifestLines.Count -lt 1) { throw "The publish folder has no files to install." }
+$manifestFile = Join-Path $PSScriptRoot "InstallManifest.txt"
+$utf8 = New-Object System.Text.UTF8Encoding $false
+[System.IO.File]::WriteAllLines($manifestFile, $manifestLines.ToArray(), $utf8)
+Copy-Item -LiteralPath $manifestFile -Destination (Join-Path $publish "InstallManifest.txt") -Force
+Write-Host "Wrote $($manifestLines.Count) install manifest lines to $manifestFile"
+Write-Host "Manifest sample: $($manifestLines[0])"
+
 $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
 if (-not (Test-Path $iscc)) {
     $iscc = Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe"
@@ -66,7 +95,7 @@ if (-not (Test-Path $iscc)) {
 
 $publishIss = $publish.Replace('\', '/')
 $rootIss = "$root".Replace('\', '/')
-& $iscc "/DAppVersion=$version" "/DPublishDir=$publishIss" "/DRepoRoot=$rootIss" (Join-Path $PSScriptRoot "PsGuiBuilder.iss")
+& $iscc "/DAppVersion=$version" "/DPublishDir=$publishIss" "/DRepoRoot=$rootIss" (Join-Path $PSScriptRoot "Shellmason.iss")
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed." }
 
 $setup = Join-Path $root "artifacts\Shellmason-Setup-$version.exe"

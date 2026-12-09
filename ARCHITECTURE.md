@@ -8,7 +8,7 @@ Personal project — Thomas Schueler, personal time and equipment only. Personal
   - Searchable cascading ComboBoxes (IsEditable + filtering or custom control).
   - Natural language parameter form generated from the command tree.
   - Embedded or separate PowerShell host using Microsoft.PowerShell.SDK / System.Management.Automation.
-- Elevated execution: per command, by launching `PsGuiBuilder.ElevatedHost` with the `runas` verb. The application manifest stays `asInvoker`. See Elevated execution below.
+- Elevated execution: per command, by launching `Shellmason.ElevatedHost.exe` with the `runas` verb. The application manifest stays `asInvoker`. See Elevated execution below.
 - Output: Capture and display in a scrollable console-like area at the top of the window.
 - Non-elevated commands can run in a separate PowerShell process, or in-process with `Microsoft.PowerShell.SDK` 7.4.
 - Alternative lighter start: Pure PowerShell + WPF (ShowUI or raw XAML), but C# is more maintainable for complex dynamic UI.
@@ -19,20 +19,20 @@ The `command-tree.json` drives the entire cascading menus and parameter forms. A
 
 ## Project layout
 
-- `src/PsGuiBuilder.Core` — command tree, cascade filtering, quoting, and the execution protocol. No WPF types, so the tests run on Linux.
-- `src/PsGuiBuilder` — WPF window, view models, and the elevated-pipe parent.
-- `src/PsGuiBuilder.ElevatedHost` — small helper started with `runas`. It only receives a pipe name on the command line.
-- `src/PsGuiBuilder.PowerShell` — optional in-process PowerShell 7 host for non-elevated runs.
-- `tests/PsGuiBuilder.Tests` — loader, cascade, quoting, and protocol tests.
-- `command-tree.json` — the Favorites / Common menu and parameter source of truth. An installed build copies that default into `%APPDATA%\Shellmason\command-tree.json` on first launch and loads the user copy after that, so an upgrade can replace the Program Files default without touching edits. JSON files already in `%APPDATA%\PsGuiBuilder` are copied into the Shellmason folder when the new file is missing. The old folder is left in place. **Load new default commands** adds entries that are in the new default and missing from the AppData file. It does not replace a category, branch, or command you already have, including ones you edited. `--tree` still wins. `PsGuiBuilder.installed` beside the executable marks an installed build; a dev build does not seed the user file. The installer id is unchanged, so a Shellmason setup upgrades an existing install in place. New installs use `C:\Program Files\Shellmason`. The program file is `Shellmason.exe`. An upgrade removes `PsGuiBuilder.exe` from the existing folder. The setup file stays `Shellmason-Setup-<version>.exe`, which is the asset name Shellmason 0.3.0 downloads.
-- `src/PsGuiBuilder/Assets/PsGuiBuilder.ico` — the app icon at 16, 24, 32, 48, 64, 128, and 256 pixels. The executable, the window, the installer, the shortcuts, and Add/Remove Programs use it.
+- `src/Shellmason.Core` — command tree, cascade filtering, quoting, and the execution protocol. No WPF types, so the tests run on Linux.
+- `src/Shellmason` — WPF window, view models, and the elevated-pipe parent.
+- `src/Shellmason.ElevatedHost` — small helper started with `runas`. The executable is `Shellmason.ElevatedHost.exe`. It only receives a pipe name on the command line.
+- `src/Shellmason.PowerShell` — optional in-process PowerShell 7 host for non-elevated runs.
+- `tests/Shellmason.Tests` — loader, cascade, quoting, and protocol tests.
+- `command-tree.json` — the Favorites / Common menu and parameter source of truth. An installed build copies that default into `%APPDATA%\Shellmason\command-tree.json` on first launch and loads the user copy after that, so an upgrade can replace the Program Files default without touching edits. JSON files already in `%APPDATA%\PsGuiBuilder` are copied into the Shellmason folder when the new file is missing. The old folder is left in place. **Load new default commands** adds entries that are in the new default and missing from the AppData file. It does not replace a category, branch, or command you already have, including ones you edited. `--tree` still wins. `PsGuiBuilder.installed` beside the executable marks an installed build; a dev build does not seed the user file. The installer id is unchanged, so a Shellmason setup upgrades the existing uninstall entry in place and does not add a second one. New installs use `C:\Program Files\Shellmason`. An upgrade stays in the folder already in use, including `C:\Program Files\PsGuiBuilder` when that is where 0.3.0 is installed. The directory page is hidden in that case. The program file is `Shellmason.exe`. An upgrade removes `PsGuiBuilder.exe`, `PsGuiBuilder.dll`, `PsGuiBuilder.Core.dll`, `PsGuiBuilder.PowerShell.dll`, and `PsGuiBuilder.ElevatedHost.exe` from that same folder, including the helper files under `elevated-host`. The shortcuts point at `Shellmason.exe` there. The helper this version starts is `elevated-host\Shellmason.ElevatedHost.exe`. The setup file stays `Shellmason-Setup-<version>.exe`, which is the asset name Shellmason 0.3.0 downloads.
+- `src/Shellmason/Assets/Shellmason.ico` — the app icon at 16, 24, 32, 48, 64, 128, and 256 pixels. The executable, the window, the installer, the shortcuts, and Add/Remove Programs use it.
 - `VERSION` — the app and installer version, `major.minor.patch`.
 - `installer/` — Inno Setup script and the self-contained win-x64 publish script. The setup shows OWNERSHIP.md, then the standard MIT LICENSE.
 - `scripts/New-ReleaseNotes.ps1` — reads the matching `CHANGELOG.md` section for the version being published and appends the personal-ownership note. The release workflow uses that text as the GitHub Release body and stops without publishing when the section is missing.
 
 ## Elevated execution
 
-`Process.Start` with the `runas` verb cannot redirect standard output, because `UseShellExecute` must be true. The window therefore stays at the user's normal integrity level and starts `PsGuiBuilder.ElevatedHost` elevated. A transcript or temp-file tail was set aside: it is slower, easier to leave behind, and worse at separating stdout from stderr. A named pipe keeps the stream live.
+`Process.Start` with the `runas` verb cannot redirect standard output, because `UseShellExecute` must be true. The window therefore stays at the user's normal integrity level and starts `Shellmason.ElevatedHost.exe` elevated. A transcript or temp-file tail was set aside: it is slower, easier to leave behind, and worse at separating stdout from stderr. A named pipe keeps the stream live.
 
 The desktop app creates the pipe before the helper starts. The access list allows the current user and Administrators. Messages are length-prefixed UTF-8 JSON: `script`, `stdout`, `stderr`, `exit`, `error`, `cancel`, and `cancelled`. Cancel is a message, because a non-elevated process cannot reliably kill an elevated one. If the user declines the UAC prompt, the run is treated as cancelled. The script is sent through the pipe, not placed on the command line.
 
