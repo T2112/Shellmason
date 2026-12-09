@@ -258,7 +258,9 @@ public sealed class AppUpdateController
         Process.Start(new ProcessStartInfo
         {
             FileName = path,
-            Arguments = string.Join(' ', UpdateInstaller.Arguments()),
+            Arguments = string.Join(' ', UpdateInstaller.Arguments(UpdateInstaller.PrepareLogFile(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                Path.GetTempPath()))),
             UseShellExecute = true
         });
     }

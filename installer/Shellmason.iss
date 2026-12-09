@@ -96,6 +96,10 @@ Type: files; Name: "{app}\elevated-host\PsGuiBuilder.ElevatedHost.runtimeconfig.
 Type: files; Name: "{app}\elevated-host\PsGuiBuilder.Core.dll"
 
 [Code]
+var
+  InstallCompleted: Boolean;
+  ClosedRunningApps: Boolean;
+
 const
   CloseStillRunning =
     'PsGuiBuilder.exe or Shellmason.exe is still running from the install folder. ' +
@@ -133,10 +137,18 @@ begin
   Result := LoadStringFromFile(ListPath, Text) and (Trim(String(Text)) <> '');
 end;
 
+function ListRunningApps(const AppDir, ListPath: String; var Code: Integer): Boolean;
+begin
+  if FileExists(ListPath) then
+    DeleteFile(ListPath);
+  Result := RunInstalledAppScript(AppDir, 'List', ListPath, Code);
+end;
+
 // 0.3.0 and this version do not create a named mutex, so AppMutex cannot see a running copy.
 // Restart Manager does not close a file that is only in [InstallDelete]. This runs first and
-// closes PsGuiBuilder.exe or Shellmason.exe when that process was started from the install folder.
-// A wizard asks. /VERYSILENT (WizardSilent) closes them. If one is still running, setup stops.
+// closes PsGuiBuilder.exe, Shellmason.exe, and the elevated host when that process was started
+// from the install folder. A wizard asks. /VERYSILENT (WizardSilent) closes them.
+// If one is still running, setup stops and DeinitializeSetup starts the existing exe again.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   AppDir, ListPath: String;
@@ -152,7 +164,7 @@ begin
     Result := CloseCheckFailed;
     exit;
   end;
-  if (not RunInstalledAppScript(AppDir, 'List', ListPath, Code)) or (Code <> 0) then
+  if (not ListRunningApps(AppDir, ListPath, Code)) or (Code <> 0) then
   begin
     Result := CloseCheckFailed;
     exit;
@@ -162,8 +174,8 @@ begin
   if not WizardSilent then
   begin
     Answer := MsgBox(
-      'Shellmason is running from ' + AppDir + '.' + #13#10 +
-      'Close it so the upgrade can replace PsGuiBuilder.exe and Shellmason.exe?',
+      'Shellmason (or its older PsGuiBuilder version or its admin helper) is running from ' + AppDir + '.' + #13#10 +
+      'Close it so the upgrade can replace the installed files?',
       mbConfirmation, MB_YESNO);
     if Answer <> IDYES then
     begin
@@ -171,12 +183,13 @@ begin
       exit;
     end;
   end;
+  ClosedRunningApps := True;
   if (not RunInstalledAppScript(AppDir, 'Close', ListPath, Code)) or (Code <> 0) then
   begin
     Result := CloseStillRunning;
     exit;
   end;
-  if (not RunInstalledAppScript(AppDir, 'List', ListPath, Code)) or (Code <> 0) or ListHasRunningApps(ListPath) then
+  if (not ListRunningApps(AppDir, ListPath, Code)) or (Code <> 0) or ListHasRunningApps(ListPath) then
     Result := CloseStillRunning;
 end;
 
@@ -211,5 +224,40 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
+  begin
+    InstallCompleted := True;
     SeedUserCommandTree();
+  end;
+end;
+
+procedure RelaunchExistingApp;
+var
+  Exe, Params, LogPath: String;
+  Code: Integer;
+begin
+  // A finished install is opened from the Start menu. An interactive cancel before
+  // any program was closed leaves that program running, so it is not started again.
+  if InstallCompleted or ((not WizardSilent) and (not ClosedRunningApps)) then
+    exit;
+  Exe := ExpandConstant('{app}\Shellmason.exe');
+  if not FileExists(Exe) then
+    Exe := ExpandConstant('{app}\PsGuiBuilder.exe');
+  if not FileExists(Exe) then
+    exit;
+  LogPath := '';
+  try
+    LogPath := ExpandConstant('{log}');
+  except
+    LogPath := '';
+  end;
+  if LogPath <> '' then
+    Params := '--update-aborted ' + QuoteArg(LogPath)
+  else
+    Params := '--update-aborted';
+  Exec(Exe, Params, '', SW_SHOWNORMAL, ewNoWait, Code);
+end;
+
+procedure DeinitializeSetup;
+begin
+  RelaunchExistingApp;
 end;

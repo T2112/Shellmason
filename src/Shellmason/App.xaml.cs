@@ -4,6 +4,7 @@
 
 using System.Windows;
 using Shellmason.Core.CommandTree;
+using Shellmason.Core.Updates;
 using Shellmason.ViewModels;
 
 namespace Shellmason;
@@ -26,6 +27,13 @@ public partial class App : Application
             Shutdown(1);
         };
 
+        string? updateAbort = null;
+        if (UpdateAbortNotice.TryGetLogPath(e.Args, out var setupLog))
+        {
+            updateAbort = UpdateAbortNotice.Notice(UpdateAbortNotice.ReadLog(setupLog));
+            UpdateLog.Write(updateAbort);
+        }
+
         try
         {
             var path = CommandTreeLocator.Find(e.Args);
@@ -37,6 +45,8 @@ public partial class App : Application
             };
             MainWindow = window;
             window.Show();
+            if (updateAbort is not null)
+                MessageBox.Show(window, updateAbort, ProductName.Name, MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         catch (Exception ex)
         {

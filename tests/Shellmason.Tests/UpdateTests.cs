@@ -107,7 +107,22 @@ public class UpdateTests
 
         Assert.False(UpdateUrls.IsGitHub("http://github.com/T2112/Shellmason/releases/download/v0.4.0/Shellmason-Setup-0.4.0.exe"));
         Assert.False(UpdateUrls.IsGitHub("https://example.com/Shellmason-Setup-0.4.0.exe"));
-        Assert.Equal(new[] { "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CLOSEAPPLICATIONS" }, UpdateInstaller.Arguments());
+        Assert.Equal(UpdateInstaller.SilentFlags, UpdateInstaller.Arguments(Path.Combine("C:", "logs", "setup.log")).Take(UpdateInstaller.SilentFlags.Length));
+        var spaced = UpdateInstaller.Arguments(@"C:\Program Files\Shellmason\setup.log");
+        Assert.Equal("/LOG=\"C:\\Program Files\\Shellmason\\setup.log\"", spaced[^1]);
+        Assert.Equal(
+            Path.Combine("C:", "Users", "me", "AppData", "Roaming", "Shellmason", "setup.log"),
+            UpdateInstaller.LogFile(Path.Combine("C:", "Users", "me", "AppData", "Roaming"), Path.GetTempPath()));
+        Assert.Equal(
+            Path.Combine(Path.GetTempPath(), "Shellmason-setup.log"),
+            UpdateInstaller.LogFile(null, Path.GetTempPath()));
+        Assert.True(UpdateAbortNotice.TryGetLogPath(new[] { "--update-aborted", @"C:\temp\setup.log" }, out var abortLog));
+        Assert.Equal(@"C:\temp\setup.log", abortLog);
+        Assert.Contains(
+            "did not change the installed files",
+            UpdateAbortNotice.Notice("2026-01-01 note\r\nSetup did not change the installed files.\r\n"),
+            StringComparison.Ordinal);
+        Assert.Contains("opened again", UpdateAbortNotice.Notice(null), StringComparison.Ordinal);
     }
 
     [Fact]

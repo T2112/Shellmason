@@ -187,12 +187,21 @@ public class RepositoryPresentationTests
         Assert.Contains("ExtractTemporaryFile('Close-InstalledShellmason.ps1')", setup, StringComparison.Ordinal);
         Assert.Contains("WizardSilent", setup, StringComparison.Ordinal);
         Assert.Contains("Setup did not change the installed files.", setup, StringComparison.Ordinal);
+        Assert.Contains("DeleteFile(ListPath)", setup, StringComparison.Ordinal);
+        Assert.Contains("Shellmason (or its older PsGuiBuilder version or its admin helper) is running", setup, StringComparison.Ordinal);
+        Assert.Contains("procedure DeinitializeSetup", setup, StringComparison.Ordinal);
+        Assert.Contains("'--update-aborted '", setup, StringComparison.Ordinal);
+        Assert.Contains("'{app}\\PsGuiBuilder.exe'", setup, StringComparison.Ordinal);
         var closer = Read("installer/Close-InstalledShellmason.ps1");
         Assert.Contains("Join-Path $root \"PsGuiBuilder.exe\"", closer, StringComparison.Ordinal);
         Assert.Contains("Join-Path $root \"Shellmason.exe\"", closer, StringComparison.Ordinal);
         Assert.Contains("Join-Path $root \"elevated-host\\PsGuiBuilder.ElevatedHost.exe\"", closer, StringComparison.Ordinal);
         Assert.Contains("Join-Path $root \"elevated-host\\Shellmason.ElevatedHost.exe\"", closer, StringComparison.Ordinal);
         Assert.Contains("CloseMainWindow", closer, StringComparison.Ordinal);
+        Assert.Contains("IsNullOrWhiteSpace($path)", closer, StringComparison.Ordinal);
+        Assert.Contains("EndsWith(\"ElevatedHost.exe\"", closer, StringComparison.Ordinal);
+        Assert.Contains("function Test-StillTarget", closer, StringComparison.Ordinal);
+        Assert.Contains("if (-not (Test-StillTarget -ProcessId $live.Id -Targets $targets))", closer, StringComparison.Ordinal);
         Assert.Contains("Stop-Process -Id $live.Id -Force", closer, StringComparison.Ordinal);
         Assert.Contains("[ValidateSet(\"List\", \"Close\")]", closer, StringComparison.Ordinal);
         Assert.Contains("{autoprograms}\\PowerShell GUI Command Builder\\*.lnk", setup, StringComparison.Ordinal);
@@ -208,6 +217,8 @@ public class RepositoryPresentationTests
         Assert.Contains("Filename: \"{app}\\Shellmason.exe\"", setup, StringComparison.Ordinal);
         var updater = Read("src/Shellmason.Core/Updates/UpdateTransfer.cs");
         Assert.Contains("\"/VERYSILENT\", \"/SUPPRESSMSGBOXES\", \"/NORESTART\", \"/SP-\", \"/CLOSEAPPLICATIONS\"", updater, StringComparison.Ordinal);
+        Assert.Contains("return \"/LOG=\"", updater, StringComparison.Ordinal);
+        Assert.Contains("AbortedArgument = \"--update-aborted\"", updater, StringComparison.Ordinal);
         Assert.DoesNotContain("/DIR=", updater, StringComparison.Ordinal);
         Assert.Contains("placeholder: \"0.5.1\"", Read(".github/ISSUE_TEMPLATE/bug_report.yml"), StringComparison.Ordinal);
 

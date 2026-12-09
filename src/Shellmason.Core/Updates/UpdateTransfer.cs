@@ -167,8 +167,138 @@ public static class UpdateSkipStore
 
 public static class UpdateInstaller
 {
-    public static IReadOnlyList<string> Arguments() =>
-        new[] { "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CLOSEAPPLICATIONS" };
+    public const string AbortedArgument = "--update-aborted";
+
+    public const string SetupLogName = "setup.log";
+
+    public static readonly string[] SilentFlags =
+    {
+        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CLOSEAPPLICATIONS"
+    };
+
+    public static string LogFile(string? applicationData, string tempDirectory)
+    {
+        if (!string.IsNullOrWhiteSpace(applicationData))
+            return Path.Combine(applicationData, CommandTreeLocations.UserFolderName, SetupLogName);
+
+        if (string.IsNullOrWhiteSpace(tempDirectory))
+            throw new ArgumentException("A temp directory is required when AppData is missing.", nameof(tempDirectory));
+
+        return Path.Combine(tempDirectory, "Shellmason-" + SetupLogName);
+    }
+
+    public static string PrepareLogFile(string? applicationData, string tempDirectory)
+    {
+        var preferred = LogFile(applicationData, tempDirectory);
+        if (TryCreateParent(preferred))
+            return preferred;
+
+        var fallback = Path.Combine(
+            string.IsNullOrWhiteSpace(tempDirectory) ? Path.GetTempPath() : tempDirectory,
+            "Shellmason-" + SetupLogName);
+        TryCreateParent(fallback);
+        return fallback;
+    }
+
+    public static IReadOnlyList<string> Arguments(string logFile)
+    {
+        if (string.IsNullOrWhiteSpace(logFile))
+            throw new ArgumentException("A setup log path is required.", nameof(logFile));
+
+        var args = new string[SilentFlags.Length + 1];
+        SilentFlags.CopyTo(args, 0);
+        args[^1] = LogSwitch(logFile);
+        return args;
+    }
+
+    public static string LogSwitch(string logFile)
+    {
+        var quoted = logFile.IndexOfAny(new[] { ' ', '"' }) >= 0
+            ? "\"" + logFile.Replace("\"", "", StringComparison.Ordinal) + "\""
+            : logFile;
+        return "/LOG=" + quoted;
+    }
+
+    private static bool TryCreateParent(string path)
+    {
+        try
+        {
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory))
+                Directory.CreateDirectory(directory);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+}
+
+public static class UpdateAbortNotice
+{
+    public static bool TryGetLogPath(IReadOnlyList<string> args, out string? logPath)
+    {
+        logPath = null;
+        if (args is null)
+            return false;
+
+        for (var index = 0; index < args.Count; index++)
+        {
+            if (!string.Equals(args[index], UpdateInstaller.AbortedArgument, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (index + 1 < args.Count && !string.IsNullOrWhiteSpace(args[index + 1]))
+                logPath = args[index + 1];
+            return true;
+        }
+
+        return false;
+    }
+
+    public static string Notice(string? logText)
+    {
+        return "The update did not finish, so this copy was opened again. " + Reason(logText);
+    }
+
+    public static string Reason(string? logText)
+    {
+        if (string.IsNullOrWhiteSpace(logText))
+            return "The setup log was empty. The installed files were left as they are.";
+
+        var lines = logText
+            .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Trim())
+            .Where(line => line.Length > 0)
+            .ToArray();
+        for (var index = lines.Length - 1; index >= 0; index--)
+        {
+            var line = lines[index];
+            if (line.Contains("did not change the installed files", StringComparison.OrdinalIgnoreCase)
+                || line.Contains("installed files are left", StringComparison.OrdinalIgnoreCase)
+                || line.Contains("still running", StringComparison.OrdinalIgnoreCase))
+                return line;
+        }
+
+        return "Setup stopped before it finished. The installed files were left as they are.";
+    }
+
+    public static string? ReadLog(string? logPath)
+    {
+        if (string.IsNullOrWhiteSpace(logPath) || !File.Exists(logPath))
+            return null;
+
+        try
+        {
+            using var stream = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 }
 
 public sealed class GitHubUpdateClient : IDisposable

@@ -34,6 +34,9 @@ public class ChangelogTests
         Assert.Contains("taskbar pin", release, StringComparison.Ordinal);
         Assert.Contains("pinned again to `Shellmason.exe`", release, StringComparison.Ordinal);
         Assert.Contains("do not create a named mutex", release, StringComparison.Ordinal);
+        Assert.Contains("elevated host", release, StringComparison.Ordinal);
+        Assert.Contains("%APPDATA%\\Shellmason\\setup.log", release, StringComparison.Ordinal);
+        Assert.Contains("starts the existing `Shellmason.exe` or `PsGuiBuilder.exe` again", release, StringComparison.Ordinal);
         Assert.DoesNotContain("ps-gui-builder", release, StringComparison.OrdinalIgnoreCase);
 
         var notes = Changelog.ReleaseNotes(changelog, version);

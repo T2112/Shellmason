@@ -31,6 +31,43 @@ function Test-TargetPath {
     return $false
 }
 
+function Test-WatchedProcessName {
+    param([string] $Name)
+    if ([string]::IsNullOrWhiteSpace($Name)) {
+        return $false
+    }
+    if ($Name.Equals("Shellmason.exe", [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $true
+    }
+    if ($Name.Equals("PsGuiBuilder.exe", [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $true
+    }
+    return $Name.EndsWith("ElevatedHost.exe", [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Test-RunningTarget {
+    param($Process, [string[]] $Targets)
+    $name = [string]$Process.Name
+    if (-not (Test-WatchedProcessName $name)) {
+        return $false
+    }
+    $path = [string]$Process.ExecutablePath
+    # An empty or unreadable path is treated as a match. WMI hides some paths.
+    if ([string]::IsNullOrWhiteSpace($path)) {
+        return $true
+    }
+    return Test-TargetPath -Path $path -Targets $Targets
+}
+
+function Test-StillTarget {
+    param([int] $ProcessId, [string[]] $Targets)
+    $again = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$ProcessId" -ErrorAction SilentlyContinue
+    if ($null -eq $again) {
+        return $false
+    }
+    return Test-RunningTarget -Process $again -Targets $Targets
+}
+
 $root = [System.IO.Path]::GetFullPath($AppDir).TrimEnd("\")
 $targets = @(
     (Join-Path $root "PsGuiBuilder.exe"),
@@ -40,8 +77,7 @@ $targets = @(
 )
 
 $running = @(Get-CimInstance -ClassName Win32_Process | Where-Object {
-    $path = $_.ExecutablePath
-    -not [string]::IsNullOrWhiteSpace($path) -and (Test-TargetPath -Path $path -Targets $targets)
+    Test-RunningTarget -Process $_ -Targets $targets
 })
 
 if ($Mode -eq "List") {
@@ -56,6 +92,9 @@ if ($Mode -eq "List") {
 }
 
 foreach ($proc in $running) {
+    if (-not (Test-StillTarget -ProcessId $proc.ProcessId -Targets $targets)) {
+        continue
+    }
     $live = Get-Process -Id $proc.ProcessId -ErrorAction SilentlyContinue
     if ($null -eq $live) {
         continue
@@ -66,6 +105,9 @@ foreach ($proc in $running) {
     catch {
     }
     if (-not $live.WaitForExit(4000)) {
+        if (-not (Test-StillTarget -ProcessId $live.Id -Targets $targets)) {
+            continue
+        }
         Stop-Process -Id $live.Id -Force -ErrorAction SilentlyContinue
         try {
             [void]$live.WaitForExit(4000)
