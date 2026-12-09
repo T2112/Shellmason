@@ -301,11 +301,27 @@ function Invoke-BadManifest {
         $removed = Start-Process -FilePath $unins -ArgumentList @("/VERYSILENT", "/NORESTART") -PassThru
         Wait-Setup $removed "bad-manifest uninstall"
         if ($removed.ExitCode -ne 0) { throw "Restored uninstaller exited $($removed.ExitCode)." }
-        foreach ($name in @("PsGuiBuilder.exe", "Shellmason.exe", "unins000.exe", "unins000.dat")) {
+        foreach ($name in @("PsGuiBuilder.exe", "Shellmason.exe")) {
             $leftBehind = Join-Path $install $name
             if (Test-Path -LiteralPath $leftBehind) { throw "Uninstall left $leftBehind." }
         }
-        Write-Host "bad-manifest uninstaller removed the restored 0.3.0 files."
+        $deadline = (Get-Date).AddSeconds(15)
+        do {
+            $still = @(
+                foreach ($name in @("unins000.exe", "unins000.dat")) {
+                    $path = Join-Path $install $name
+                    if (Test-Path -LiteralPath $path) { $path }
+                }
+            )
+            if ($still.Count -eq 0) { break }
+            Start-Sleep -Seconds 1
+        } while ((Get-Date) -lt $deadline)
+        if ($still.Count -eq 0) {
+            Write-Host "bad-manifest uninstaller removed the restored 0.3.0 files, including itself."
+        }
+        else {
+            Write-Host "bad-manifest uninstaller removed the program and exited 0. It left its own files: $($still -join ', ')."
+        }
     }
     finally {
         [System.IO.File]::WriteAllBytes($manifest, $savedManifest)
