@@ -67,6 +67,8 @@ Name: desktopicon; Description: "Create a desktop shortcut"; GroupDescription: "
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.pdb"
 Source: "Close-InstalledShellmason.ps1"; Flags: dontcopy
+; Names of mscordaccore_*.dll and mscordbi_*.dll in the publish folder. build.ps1 writes this before ISCC.
+Source: "RuntimeKeep.txt"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\Shellmason.exe"; IconFilename: "{app}\Shellmason.exe"
@@ -82,13 +84,15 @@ Type: files; Name: "{autodesktop}\PowerShell GUI Command Builder.lnk"
 Type: dirifempty; Name: "{autoprograms}\PowerShell GUI Command Builder"
 
 [Run]
-; Shown on the finish page when this run closed the program. Checked by default.
-; skipifsilent: a silent update is started from DeinitializeSetup instead, once.
+; The checkbox is on the finish page only when this run closed the program, and it starts checked.
+; skipifsilent: an in-app update passes /RELAUNCH and is started from DeinitializeSetup instead.
 Filename: "{app}\Shellmason.exe"; Description: "Launch Shellmason"; Flags: nowait postinstall skipifsilent runasoriginaluser; Check: ShouldOfferLaunch
 
 [Code]
 const
-  MaxOldRuntime = 32;
+  RunCheckNotRunning = 0;
+  RunCheckRunning = 1;
+  RunCheckFailed = 2;
   CloseStillRunning =
     'PsGuiBuilder.exe or Shellmason.exe is still running from the install folder. ' +
     'Close it, then run this setup again. Setup did not change the installed files.';
@@ -98,12 +102,8 @@ const
 
 var
   InstallCompleted: Boolean;
+  InstallStarted: Boolean;
   ClosedRunningApps: Boolean;
-  OldRuntimeCount: Integer;
-  OldRuntimeName: array[1..MaxOldRuntime] of String;
-  OldRuntimeLow: array[1..MaxOldRuntime] of DWORD;
-  OldRuntimeHigh: array[1..MaxOldRuntime] of DWORD;
-  OldRuntimeSize: array[1..MaxOldRuntime] of DWORD;
 
 function PowershellExe: String;
 begin
@@ -141,6 +141,9 @@ begin
   Result := RunInstalledAppScript(AppDir, 'List', ListPath, Code);
 end;
 
+function RecoverStaleBackup: Boolean; forward;
+function FinishPrepare: String; forward;
+
 // 0.3.0 and this version do not create a named mutex, so AppMutex cannot see a running copy.
 // Restart Manager does not close a file that is only in [InstallDelete]. This runs first and
 // closes PsGuiBuilder.exe, Shellmason.exe, and the elevated host when that process was started
@@ -155,6 +158,11 @@ var
 begin
   Result := '';
   NeedsRestart := False;
+  if not RecoverStaleBackup then
+  begin
+    Result := 'Could not restore the program files from the previous upgrade. Setup stopped so the installed files are left as they are.';
+    exit;
+  end;
   AppDir := ExpandConstant('{app}');
   ListPath := ExpandConstant('{tmp}\shellmason-running.txt');
   try
@@ -169,7 +177,10 @@ begin
     exit;
   end;
   if not ListHasRunningApps(ListPath) then
+  begin
+    Result := FinishPrepare;
     exit;
+  end;
   if not WizardSilent then
   begin
     Answer := MsgBox(
@@ -199,6 +210,7 @@ begin
   end;
   // The follow-up list is empty, so this run closed the program that was running.
   ClosedRunningApps := True;
+  Result := FinishPrepare;
 end;
 
 procedure SeedUserCommandTree();
@@ -236,8 +248,8 @@ end;
 
 procedure DeleteOldProgramFiles;
 begin
-  // Only after the new files are committed. A failed copy rolls back those files
-  // and still leaves PsGuiBuilder.exe here to run.
+  // Only after ssPostInstall. Inno does not restore files it overwrote if a later
+  // copy fails, so the previous tree is put back from the upgrade backup instead.
   DeleteFile(ExpandConstant('{app}\PsGuiBuilder.exe'));
   DeleteFile(ExpandConstant('{app}\PsGuiBuilder.dll'));
   DeleteFile(ExpandConstant('{app}\PsGuiBuilder.deps.json'));
@@ -255,59 +267,201 @@ begin
   DeleteFile(ExpandConstant('{app}\elevated-host\PsGuiBuilder.Core.dll'));
 end;
 
-procedure RememberRuntimeFile(const FileName: String; const WriteTime: TFileTime; SizeLow: DWORD);
+function KeepListHas(const RelativeName: String): Boolean;
+var
+  Loaded: AnsiString;
+  Text: String;
 begin
-  if OldRuntimeCount >= MaxOldRuntime then
+  Result := False;
+  if not LoadStringFromFile(ExpandConstant('{tmp}\RuntimeKeep.txt'), Loaded) then
     exit;
-  OldRuntimeCount := OldRuntimeCount + 1;
-  OldRuntimeName[OldRuntimeCount] := FileName;
-  OldRuntimeLow[OldRuntimeCount] := WriteTime.dwLowDateTime;
-  OldRuntimeHigh[OldRuntimeCount] := WriteTime.dwHighDateTime;
-  OldRuntimeSize[OldRuntimeCount] := SizeLow;
+  Text := #10 + String(Loaded) + #10;
+  Result := (Pos(#10 + RelativeName + #10, Text) > 0) or (Pos(#10 + RelativeName + #13, Text) > 0);
 end;
 
-procedure SnapshotRuntimeMask(const Mask: String);
+procedure DeleteRuntimeNotInKeep(const Mask: String);
 var
   Found: TFindRec;
+  Dir: String;
 begin
-  if not FindFirst(Mask, Found) then
+  Dir := ExpandConstant('{app}');
+  if not FindFirst(Dir + '\' + Mask, Found) then
     exit;
   try
     repeat
-      RememberRuntimeFile(Found.Name, Found.LastWriteTime, Found.SizeLow);
+      if (Found.Name <> '.') and (Found.Name <> '..') and (not KeepListHas(Found.Name)) then
+        DeleteFile(Dir + '\' + Found.Name);
     until not FindNext(Found);
   finally
     FindClose(Found);
   end;
 end;
 
-procedure SnapshotOldRuntime;
+procedure RemoveRuntimeNotInPublish;
 begin
-  OldRuntimeCount := 0;
-  SnapshotRuntimeMask(ExpandConstant('{app}\mscordaccore_*.dll'));
-  SnapshotRuntimeMask(ExpandConstant('{app}\mscordbi_*.dll'));
+  try
+    ExtractTemporaryFile('RuntimeKeep.txt');
+  except
+    Log('Runtime keep list was not found. Old runtime debug files were left in place.');
+    exit;
+  end;
+  DeleteRuntimeNotInKeep('mscordaccore_*.dll');
+  DeleteRuntimeNotInKeep('mscordbi_*.dll');
 end;
 
-procedure RemoveUnreplacedRuntime;
+function BackupRoot: String;
+begin
+  Result := ExpandConstant('{localappdata}\Shellmason\upgrade-backup');
+end;
+
+function BackupFiles: String;
+begin
+  Result := BackupRoot + '\files';
+end;
+
+function BackupMarker: String;
+begin
+  Result := BackupRoot + '\BACKUP.COMPLETE';
+end;
+
+function RobocopyMirror(const Source, Dest: String): Boolean;
 var
-  Index: Integer;
-  Path: String;
+  Code: Integer;
+  Params: String;
+begin
+  Params := QuoteArg(Source) + ' ' + QuoteArg(Dest) + ' /MIR /COPY:DAT /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NP';
+  if not Exec(ExpandConstant('{sys}\robocopy.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code) then
+  begin
+    Log('Could not start robocopy.');
+    Result := False;
+    exit;
+  end;
+  { Robocopy uses 0 through 7 for a successful copy. }
+  Result := Code < 8;
+  if not Result then
+    Log('robocopy failed with exit code ' + IntToStr(Code) + '.');
+end;
+
+function FolderBytes(const Path: String): Int64;
+var
   Found: TFindRec;
 begin
-  for Index := 1 to OldRuntimeCount do
-  begin
-    Path := ExpandConstant('{app}\') + OldRuntimeName[Index];
-    if not FindFirst(Path, Found) then
-      continue;
-    try
-      if (Found.SizeLow = OldRuntimeSize[Index]) and
-         (Found.LastWriteTime.dwLowDateTime = OldRuntimeLow[Index]) and
-         (Found.LastWriteTime.dwHighDateTime = OldRuntimeHigh[Index]) then
-        DeleteFile(Path);
-    finally
-      FindClose(Found);
-    end;
+  Result := 0;
+  if not FindFirst(Path + '\*', Found) then
+    exit;
+  try
+    repeat
+      if (Found.Name <> '.') and (Found.Name <> '..') then
+      begin
+        if (Found.Attributes and $10) <> 0 then
+          Result := Result + FolderBytes(Path + '\' + Found.Name)
+        else
+          Result := Result + Int64(Found.SizeHigh) shl 32 + Found.SizeLow;
+      end;
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
   end;
+end;
+
+function EnoughDiskForBackup(const Source, DestParent: String): Boolean;
+var
+  Need, FreeBytes, TotalBytes: Int64;
+begin
+  Need := FolderBytes(Source) + 67108864;
+  if not GetSpaceOnDisk64(DestParent, FreeBytes, TotalBytes) then
+  begin
+    Log('Could not read free disk space. The upgrade backup was not created.');
+    Result := False;
+    exit;
+  end;
+  Result := FreeBytes >= Need;
+  if not Result then
+    Log('Not enough free disk space to back up the installed program before replacing its files.');
+end;
+
+function RestoreBackup: Boolean;
+begin
+  Result := False;
+  if not FileExists(BackupMarker) then
+  begin
+    Log('Upgrade backup is incomplete. It was not restored.');
+    exit;
+  end;
+  if not ForceDirectories(ExpandConstant('{app}')) then
+    exit;
+  Log('Restoring the previous program files.');
+  Result := RobocopyMirror(BackupFiles, ExpandConstant('{app}'));
+end;
+
+procedure DiscardBackup;
+begin
+  if DirExists(BackupRoot) then
+    DelTree(BackupRoot, True, True, True);
+end;
+
+function RecoverStaleBackup: Boolean;
+begin
+  Result := True;
+  if not DirExists(BackupRoot) then
+    exit;
+  if not FileExists(BackupMarker) then
+  begin
+    Log('Removing an incomplete upgrade backup from a previous run.');
+    DiscardBackup;
+    exit;
+  end;
+  Log('A previous upgrade stopped after backing up the program. Restoring that backup before this run continues.');
+  Result := RestoreBackup;
+  if Result then
+    DiscardBackup
+  else
+    Log('Could not restore the upgrade backup from a previous run.');
+end;
+
+function CreateBackup: Boolean;
+var
+  AppDir: String;
+begin
+  Result := True;
+  AppDir := ExpandConstant('{app}');
+  if not DirExists(AppDir) then
+    exit;
+  if (not FileExists(AppDir + '\PsGuiBuilder.exe')) and (not FileExists(AppDir + '\Shellmason.exe')) then
+    exit;
+  if not EnoughDiskForBackup(AppDir, ExpandConstant('{localappdata}')) then
+  begin
+    Result := False;
+    exit;
+  end;
+  DiscardBackup;
+  if not ForceDirectories(BackupFiles) then
+  begin
+    Log('Could not create the upgrade backup folder.');
+    Result := False;
+    exit;
+  end;
+  Log('Backing up the installed program before replacing its files.');
+  if not RobocopyMirror(AppDir, BackupFiles) then
+  begin
+    DiscardBackup;
+    Result := False;
+    exit;
+  end;
+  if not SaveStringToFile(BackupMarker, 'complete'#13#10, False) then
+  begin
+    Log('Could not mark the upgrade backup complete.');
+    DiscardBackup;
+    Result := False;
+  end;
+end;
+
+function FinishPrepare: String;
+begin
+  if CreateBackup then
+    Result := ''
+  else
+    Result := 'Could not back up the installed program. Setup stopped so the installed files are left as they are.';
 end;
 
 function TaskbarPinDir: String;
@@ -374,12 +528,14 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then
-    SnapshotOldRuntime;
+    InstallStarted := True;
   if CurStep = ssPostInstall then
   begin
+    { Drop the backup before any further cleanup so a crash cannot copy it back over the new files. }
+    DiscardBackup;
     InstallCompleted := True;
     DeleteOldProgramFiles;
-    RemoveUnreplacedRuntime;
+    RemoveRuntimeNotInPublish;
     ForEachTaskbarPin(
       ExpandConstant('{app}\PsGuiBuilder.exe'),
       ExpandConstant('{app}\Shellmason.exe'),
@@ -397,23 +553,48 @@ begin
       True);
 end;
 
-function AppStillRunning: Boolean;
+function CmdHas(const Param: String): Boolean;
+var
+  Index: Integer;
+begin
+  Result := False;
+  for Index := 1 to ParamCount do
+    if CompareText(ParamStr(Index), Param) = 0 then
+    begin
+      Result := True;
+      exit;
+    end;
+end;
+
+function RelaunchRequested: Boolean;
+begin
+  Result := CmdHas('/RELAUNCH');
+end;
+
+function CheckRunningApps: Integer;
 var
   AppDir, ListPath: String;
   Code: Integer;
 begin
-  // Same list as PrepareToInstall. A failed check is not proof the program is open.
-  Result := False;
+  // A failed check is not "not running". Callers decide whether that may start a window.
+  Result := RunCheckFailed;
   AppDir := ExpandConstant('{app}');
   ListPath := ExpandConstant('{tmp}\shellmason-running.txt');
   try
     ExtractTemporaryFile('Close-InstalledShellmason.ps1');
   except
+    Log('Could not extract the running-program check. The result is unknown.');
     exit;
   end;
   if (not ListRunningApps(AppDir, ListPath, Code)) or (Code <> 0) then
+  begin
+    Log('Could not check whether the program is still running. The result is unknown.');
     exit;
-  Result := ListHasRunningApps(ListPath);
+  end;
+  if ListHasRunningApps(ListPath) then
+    Result := RunCheckRunning
+  else
+    Result := RunCheckNotRunning;
 end;
 
 procedure RelaunchExistingApp;
@@ -430,7 +611,10 @@ begin
   // A wizard reopens only after this run closed one.
   if WizardSilent then
   begin
-    if AppStillRunning then
+    if not RelaunchRequested then
+      exit;
+    { A failed check still relaunches. Only a confirmed running program blocks it. }
+    if CheckRunningApps = RunCheckRunning then
       exit;
   end
   else if not ClosedRunningApps then
@@ -457,7 +641,10 @@ procedure LaunchAfterSilentSuccess;
 var
   Code: Integer;
 begin
-  if AppStillRunning then
+  if not RelaunchRequested then
+    exit;
+  { A failed or positive running check must not open a second window. }
+  if CheckRunningApps <> RunCheckNotRunning then
     exit;
   if not FileExists(ExpandConstant('{app}\Shellmason.exe')) then
     exit;
@@ -466,9 +653,19 @@ end;
 
 procedure DeinitializeSetup;
 begin
+  if InstallStarted and (not InstallCompleted) then
+  begin
+    Log('Installation did not finish. Restoring the previous program files.');
+    if RestoreBackup then
+      DiscardBackup
+    else
+      Log('Could not restore the previous program files. The upgrade backup was left in place.');
+  end
+  else
+    DiscardBackup;
   if InstallCompleted then
   begin
-    if WizardSilent then
+    if WizardSilent and RelaunchRequested then
       LaunchAfterSilentSuccess;
     exit;
   end;

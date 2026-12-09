@@ -56,6 +56,14 @@ Version $version
 
 Get-ChildItem $publish -Recurse -Filter *.pdb | Remove-Item -Force
 
+# Names the upgrade may leave behind only when they are not in this publish.
+$keepNames = Get-ChildItem -LiteralPath $publish -Recurse -File | Where-Object {
+    $_.Name -like "mscordaccore_*.dll" -or $_.Name -like "mscordbi_*.dll"
+} | ForEach-Object { $_.Name } | Sort-Object -Unique
+$keepFile = Join-Path $PSScriptRoot "RuntimeKeep.txt"
+Set-Content -LiteralPath $keepFile -Value ($keepNames -join "`r`n") -Encoding ascii
+Write-Host "Wrote $($keepNames.Count) runtime keep names to $keepFile"
+
 $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
 if (-not (Test-Path $iscc)) {
     $iscc = Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe"

@@ -2,6 +2,14 @@
 
 Versions follow the `VERSION` file. A `v*` tag on that version publishes the GitHub Release. Each section is what shipped in that version.
 
+## 0.5.3
+
+- If setup stops while copying files, it puts the previous program files back from a backup made before the copy, then deletes that backup. A backup left by a crash is restored at the start of the next run. An incomplete backup is discarded. The previous program is started again, not as administrator, when an in-app update stops and that program is not still running. If the running-program check fails, a silent in-app update still reopens the previous program, and a finished silent update does not open a second window.
+- A silent install opens Shellmason only when it was started with `/RELAUNCH`. The in-app updater passes that flag. A silent install you start yourself stays silent.
+- The Launch Shellmason box on the finish page is shown only when this run closed the program, and it starts checked.
+- Old `mscordaccore_*.dll` and `mscordbi_*.dll` files are removed after a successful upgrade only when their names are not in the list taken from this version's publish folder.
+- The release file stays `Shellmason-Setup-<version>.exe` with a `.sha256` beside it.
+
 ## 0.5.2
 
 - A failed upgrade no longer deletes `PsGuiBuilder.exe` before the new files are committed. If that copy fails, the previous version is still on disk and setup starts it again, not as administrator. `PsGuiBuilder.exe` is removed only after the new files are in place.

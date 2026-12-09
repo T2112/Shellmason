@@ -17,30 +17,34 @@ public class ChangelogTests
     {
         var changelog = ChangelogText();
         var version = File.ReadAllText(Path.Combine(Path.GetDirectoryName(Repo.CommandTreePath())!, "VERSION")).Trim();
-        Assert.Equal("0.5.2", version);
+        Assert.Equal("0.5.3", version);
         Assert.DoesNotContain("## Unreleased", changelog, StringComparison.Ordinal);
         var release = Changelog.Section(changelog, version);
         Assert.NotNull(release);
-        Assert.Contains("no longer deletes `PsGuiBuilder.exe` before the new files are committed", release, StringComparison.Ordinal);
-        Assert.Contains("starts it again, not as administrator", release, StringComparison.Ordinal);
-        Assert.Contains("ends with one `Shellmason.exe` window", release, StringComparison.Ordinal);
-        Assert.Contains("Launch Shellmason", release, StringComparison.Ordinal);
-        Assert.Contains("mscordaccore_*.dll", release, StringComparison.Ordinal);
-        Assert.Contains("`unins000.dat` stays", release, StringComparison.Ordinal);
-        Assert.Contains("pinned folder", release, StringComparison.Ordinal);
+        Assert.Contains("puts the previous program files back from a backup", release, StringComparison.Ordinal);
+        Assert.Contains("not as administrator", release, StringComparison.Ordinal);
+        Assert.Contains("/RELAUNCH", release, StringComparison.Ordinal);
+        Assert.Contains("shown only when this run closed the program", release, StringComparison.Ordinal);
+        Assert.Contains("publish folder", release, StringComparison.Ordinal);
         Assert.Contains("Shellmason-Setup-<version>.exe", release, StringComparison.Ordinal);
         Assert.DoesNotContain("ps-gui-builder", release, StringComparison.OrdinalIgnoreCase);
 
         var notes = Changelog.ReleaseNotes(changelog, version);
         Assert.NotNull(notes);
         Assert.EndsWith(Changelog.OwnershipNote, notes, StringComparison.Ordinal);
-        Assert.Contains("## 0.5.2", notes, StringComparison.Ordinal);
-        Assert.DoesNotContain("## 0.5.1", notes, StringComparison.Ordinal);
+        Assert.Contains("## 0.5.3", notes, StringComparison.Ordinal);
+        Assert.DoesNotContain("## 0.5.2", notes, StringComparison.Ordinal);
         Assert.DoesNotContain("## Unreleased", notes, StringComparison.Ordinal);
         var prompt = Changelog.ForPrompt(notes, version);
-        Assert.Contains("PsGuiBuilder.exe", prompt, StringComparison.Ordinal);
+        Assert.Contains("previous program files", prompt, StringComparison.Ordinal);
         Assert.Contains("not as administrator", prompt, StringComparison.Ordinal);
         Assert.Contains(Changelog.OwnershipNote, prompt, StringComparison.Ordinal);
+
+        var shipped = Changelog.Section(changelog, "0.5.2");
+        Assert.NotNull(shipped);
+        Assert.Contains("no longer deletes `PsGuiBuilder.exe` before the new files are committed", shipped, StringComparison.Ordinal);
+        Assert.Contains("Launch Shellmason", shipped, StringComparison.Ordinal);
+        Assert.Contains("`unins000.dat` stays", shipped, StringComparison.Ordinal);
 
         var prior = Changelog.Section(changelog, "0.5.1");
         Assert.NotNull(prior);

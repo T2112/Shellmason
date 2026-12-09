@@ -109,7 +109,8 @@ public class UpdateTests
         Assert.False(UpdateUrls.IsGitHub("https://example.com/Shellmason-Setup-0.4.0.exe"));
         Assert.Equal(UpdateInstaller.SilentFlags, UpdateInstaller.Arguments(Path.Combine("C:", "logs", "setup.log")).Take(UpdateInstaller.SilentFlags.Length));
         var spaced = UpdateInstaller.Arguments(@"C:\Program Files\Shellmason\setup.log");
-        Assert.Equal("/LOG=\"C:\\Program Files\\Shellmason\\setup.log\"", spaced[^1]);
+        Assert.Equal("/LOG=\"C:\\Program Files\\Shellmason\\setup.log\"", spaced[^2]);
+        Assert.Equal("/RELAUNCH", spaced[^1]);
         Assert.Equal(
             Path.Combine("C:", "Users", "me", "AppData", "Roaming", "Shellmason", "setup.log"),
             UpdateInstaller.LogFile(Path.Combine("C:", "Users", "me", "AppData", "Roaming"), Path.GetTempPath()));

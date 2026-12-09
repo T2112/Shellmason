@@ -205,9 +205,10 @@ public static class UpdateInstaller
         if (string.IsNullOrWhiteSpace(logFile))
             throw new ArgumentException("A setup log path is required.", nameof(logFile));
 
-        var args = new string[SilentFlags.Length + 1];
+        var args = new string[SilentFlags.Length + 2];
         SilentFlags.CopyTo(args, 0);
-        args[^1] = LogSwitch(logFile);
+        args[^2] = LogSwitch(logFile);
+        args[^1] = "/RELAUNCH";
         return args;
     }
 
