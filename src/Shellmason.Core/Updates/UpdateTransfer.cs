@@ -277,6 +277,7 @@ public static class UpdateAbortNotice
             var line = lines[index];
             if (line.Contains("did not change the installed files", StringComparison.OrdinalIgnoreCase)
                 || line.Contains("installed files are left", StringComparison.OrdinalIgnoreCase)
+                || line.Contains("installed copy may not run", StringComparison.OrdinalIgnoreCase)
                 || line.Contains("still running", StringComparison.OrdinalIgnoreCase))
                 return line;
         }

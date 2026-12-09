@@ -24,6 +24,9 @@ public class ChangelogTests
         Assert.Contains("puts the previous program files back from a backup", release, StringComparison.Ordinal);
         Assert.Contains("not as administrator", release, StringComparison.Ordinal);
         Assert.Contains("/RELAUNCH", release, StringComparison.Ordinal);
+        Assert.Contains("0.3.0, 0.4.0, and 0.5.0 pass `/CLOSEAPPLICATIONS`", release, StringComparison.Ordinal);
+        Assert.Contains("%ProgramData%\\Shellmason\\upgrade-backup", release, StringComparison.Ordinal);
+        Assert.Contains("Shortcuts and the uninstall registry entry are not in the backup.", release, StringComparison.Ordinal);
         Assert.Contains("shown only when this run closed the program", release, StringComparison.Ordinal);
         Assert.Contains("publish folder", release, StringComparison.Ordinal);
         Assert.Contains("Shellmason-Setup-<version>.exe", release, StringComparison.Ordinal);

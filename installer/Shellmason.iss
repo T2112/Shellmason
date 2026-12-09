@@ -69,6 +69,7 @@ Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Source: "Close-InstalledShellmason.ps1"; Flags: dontcopy
 ; Names of mscordaccore_*.dll and mscordbi_*.dll in the publish folder. build.ps1 writes this before ISCC.
 Source: "RuntimeKeep.txt"; Flags: dontcopy
+Source: "Protect-UpgradeBackup.ps1"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\Shellmason.exe"; IconFilename: "{app}\Shellmason.exe"
@@ -104,6 +105,8 @@ var
   InstallCompleted: Boolean;
   InstallStarted: Boolean;
   ClosedRunningApps: Boolean;
+  BackupCreated: Boolean;
+  RestoreFailed: Boolean;
 
 function PowershellExe: String;
 begin
@@ -275,8 +278,9 @@ begin
   Result := False;
   if not LoadStringFromFile(ExpandConstant('{tmp}\RuntimeKeep.txt'), Loaded) then
     exit;
-  Text := #10 + String(Loaded) + #10;
-  Result := (Pos(#10 + RelativeName + #10, Text) > 0) or (Pos(#10 + RelativeName + #13, Text) > 0);
+  Text := LowerCase(#10 + String(Loaded) + #10);
+  Result := (Pos(#10 + LowerCase(RelativeName) + #10, Text) > 0) or
+    (Pos(#10 + LowerCase(RelativeName) + #13, Text) > 0);
 end;
 
 procedure DeleteRuntimeNotInKeep(const Mask: String);
@@ -311,7 +315,8 @@ end;
 
 function BackupRoot: String;
 begin
-  Result := ExpandConstant('{localappdata}\Shellmason\upgrade-backup');
+  { ProgramData, not the user's LocalAppData. The user can write LocalAppData. }
+  Result := ExpandConstant('{commonappdata}\Shellmason\upgrade-backup');
 end;
 
 function BackupFiles: String;
@@ -364,20 +369,61 @@ begin
   end;
 end;
 
+function SameVolume(const Left, Right: String): Boolean;
+begin
+  Result := CompareText(ExtractFileDrive(Left), ExtractFileDrive(Right)) = 0;
+end;
+
 function EnoughDiskForBackup(const Source, DestParent: String): Boolean;
 var
   Need, FreeBytes, TotalBytes: Int64;
 begin
-  Need := FolderBytes(Source) + 67108864;
+  { The backup and the new copy both need room. Same volume pays for both. }
+  Need := (FolderBytes(Source) * 2) + 67108864;
   if not GetSpaceOnDisk64(DestParent, FreeBytes, TotalBytes) then
   begin
     Log('Could not read free disk space. The upgrade backup was not created.');
     Result := False;
     exit;
   end;
-  Result := FreeBytes >= Need;
+  if not SameVolume(Source, DestParent) then
+  begin
+    Result := FreeBytes >= (FolderBytes(Source) + 67108864);
+    if Result and (not GetSpaceOnDisk64(Source, FreeBytes, TotalBytes)) then
+      Result := False
+    else if Result then
+      Result := FreeBytes >= (FolderBytes(Source) + 67108864);
+  end
+  else
+    Result := FreeBytes >= Need;
   if not Result then
-    Log('Not enough free disk space to back up the installed program before replacing its files.');
+    Log('Not enough free disk space to back up the installed program and write the new files.');
+end;
+
+function RunBackupGuard(const Mode: String): Boolean;
+var
+  Code: Integer;
+  Params: String;
+begin
+  try
+    ExtractTemporaryFile('Protect-UpgradeBackup.ps1');
+  except
+    Log('Could not extract the upgrade-backup check.');
+    Result := False;
+    exit;
+  end;
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' +
+    QuoteArg(ExpandConstant('{tmp}\Protect-UpgradeBackup.ps1')) +
+    ' -Mode ' + Mode + ' -Path ' + QuoteArg(BackupRoot);
+  if not Exec(PowershellExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code) then
+  begin
+    Log('Could not start the upgrade-backup check.');
+    Result := False;
+    exit;
+  end;
+  Result := Code = 0;
+  if not Result then
+    Log('Upgrade backup check ' + Mode + ' failed with exit code ' + IntToStr(Code) + '.');
 end;
 
 function RestoreBackup: Boolean;
@@ -388,10 +434,17 @@ begin
     Log('Upgrade backup is incomplete. It was not restored.');
     exit;
   end;
+  if not RunBackupGuard('Check') then
+  begin
+    Log('Could not restore the previous program files. The upgrade backup is not an admin-only folder, or it contains a reparse point. The installed copy may not run.');
+    exit;
+  end;
   if not ForceDirectories(ExpandConstant('{app}')) then
     exit;
   Log('Restoring the previous program files.');
   Result := RobocopyMirror(BackupFiles, ExpandConstant('{app}'));
+  if not Result then
+    Log('Could not restore the previous program files. The installed copy may not run. The upgrade backup was left in place.');
 end;
 
 procedure DiscardBackup;
@@ -429,12 +482,25 @@ begin
     exit;
   if (not FileExists(AppDir + '\PsGuiBuilder.exe')) and (not FileExists(AppDir + '\Shellmason.exe')) then
     exit;
-  if not EnoughDiskForBackup(AppDir, ExpandConstant('{localappdata}')) then
+  if not EnoughDiskForBackup(AppDir, ExpandConstant('{commonappdata}')) then
   begin
     Result := False;
     exit;
   end;
-  DiscardBackup;
+  if BackupCreated then
+    DiscardBackup;
+  if not ForceDirectories(BackupRoot) then
+  begin
+    Log('Could not create the upgrade backup folder.');
+    Result := False;
+    exit;
+  end;
+  if not RunBackupGuard('Lock') then
+  begin
+    Log('Could not restrict the upgrade backup to Administrators and SYSTEM.');
+    Result := False;
+    exit;
+  end;
   if not ForceDirectories(BackupFiles) then
   begin
     Log('Could not create the upgrade backup folder.');
@@ -453,7 +519,16 @@ begin
     Log('Could not mark the upgrade backup complete.');
     DiscardBackup;
     Result := False;
+    exit;
   end;
+  if not RunBackupGuard('Check') then
+  begin
+    Log('The upgrade backup was not admin-only after it was written.');
+    DiscardBackup;
+    Result := False;
+    exit;
+  end;
+  BackupCreated := True;
 end;
 
 function FinishPrepare: String;
@@ -531,8 +606,9 @@ begin
     InstallStarted := True;
   if CurStep = ssPostInstall then
   begin
-    { Drop the backup before any further cleanup so a crash cannot copy it back over the new files. }
-    DiscardBackup;
+    { Drop only the backup this run made, before any further cleanup. }
+    if BackupCreated then
+      DiscardBackup;
     InstallCompleted := True;
     DeleteOldProgramFiles;
     RemoveRuntimeNotInPublish;
@@ -568,7 +644,10 @@ end;
 
 function RelaunchRequested: Boolean;
 begin
-  Result := CmdHas('/RELAUNCH');
+  { 0.5.1 and later pass /RELAUNCH. 0.3.0, 0.4.0, and 0.5.0 pass /CLOSEAPPLICATIONS
+    and never /RELAUNCH. Closing a program this run is that same request. }
+  Result := CmdHas('/RELAUNCH') or
+    (WizardSilent and CmdHas('/CLOSEAPPLICATIONS') and ClosedRunningApps);
 end;
 
 function CheckRunningApps: Integer;
@@ -653,15 +732,15 @@ end;
 
 procedure DeinitializeSetup;
 begin
-  if InstallStarted and (not InstallCompleted) then
+  if InstallStarted and (not InstallCompleted) and BackupCreated then
   begin
     Log('Installation did not finish. Restoring the previous program files.');
     if RestoreBackup then
       DiscardBackup
     else
-      Log('Could not restore the previous program files. The upgrade backup was left in place.');
+      RestoreFailed := True;
   end
-  else
+  else if BackupCreated and InstallCompleted then
     DiscardBackup;
   if InstallCompleted then
   begin

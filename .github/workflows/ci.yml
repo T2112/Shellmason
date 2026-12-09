@@ -18,6 +18,7 @@ jobs:
   windows:
     name: Build, test, and create the installer
     runs-on: windows-latest
+    timeout-minutes: 45
     permissions:
       contents: write
     steps:
@@ -38,6 +39,7 @@ jobs:
         run: ./installer/build.ps1
 
       - name: Prove a failed upgrade restores 0.3.0
+        timeout-minutes: 25
         shell: pwsh
         run: ./installer/Test-UpgradeRollback.ps1
 

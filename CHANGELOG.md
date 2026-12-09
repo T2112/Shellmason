@@ -5,8 +5,9 @@ Versions follow the `VERSION` file. A `v*` tag on that version publishes the Git
 ## 0.5.3
 
 - If setup stops while copying files, it puts the previous program files back from a backup made before the copy, then deletes that backup. A backup left by a crash is restored at the start of the next run. An incomplete backup is discarded. The previous program is started again, not as administrator, when an in-app update stops and that program is not still running. If the running-program check fails, a silent in-app update still reopens the previous program, and a finished silent update does not open a second window.
-- A silent install opens Shellmason only when it was started with `/RELAUNCH`. The in-app updater passes that flag. A silent install you start yourself stays silent.
-- The Launch Shellmason box on the finish page is shown only when this run closed the program, and it starts checked.
+- A silent install opens Shellmason only when it was started with `/RELAUNCH`, or when a silent install that passed `/CLOSEAPPLICATIONS` closed the program this run. Shellmason 0.3.0, 0.4.0, and 0.5.0 pass `/CLOSEAPPLICATIONS` and do not pass `/RELAUNCH`. Shellmason 0.5.1 and later pass `/RELAUNCH`. A silent install you start yourself, without either of those, stays silent.
+- The Launch Shellmason box on the finish page is shown only when this run closed the program, and it starts checked. It is not shown when the program was already closed.
+- The upgrade backup is `%ProgramData%\Shellmason\upgrade-backup`. Only Administrators and SYSTEM can change that folder. Shortcuts and the uninstall registry entry are not in the backup.
 - Old `mscordaccore_*.dll` and `mscordbi_*.dll` files are removed after a successful upgrade only when their names are not in the list taken from this version's publish folder.
 - The release file stays `Shellmason-Setup-<version>.exe` with a `.sha256` beside it.
 

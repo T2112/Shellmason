@@ -3,8 +3,9 @@
 # Not related to any employment.
 #
 # Install the real 0.3.0 release, lock a shared DLL so the new setup fails while
-# copying, and require the previous program files to come back unchanged.
-# Then start PsGuiBuilder.exe and a shortcut to it.
+# copying, and require the previous program files to come back. The window title
+# has to be Shellmason. A second run uses the 0.3.0 updater arguments, with the
+# program still open and without /RELAUNCH, and requires that same relaunch.
 
 $ErrorActionPreference = "Stop"
 
@@ -18,20 +19,46 @@ if (-not (Test-Path -LiteralPath $setup)) {
 $work = Join-Path $env:RUNNER_TEMP "shellmason-rollback"
 $install = Join-Path $work "app"
 $oldSetup = Join-Path $work "Shellmason-Setup-0.3.0.exe"
-$log = Join-Path $work "failed-upgrade.log"
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 
-Write-Host "Downloading Shellmason 0.3.0"
-Invoke-WebRequest -Uri "https://github.com/T2112/Shellmason/releases/download/v0.3.0/Shellmason-Setup-0.3.0.exe" -OutFile $oldSetup
+function Wait-Setup([System.Diagnostics.Process] $Process, [string] $Label) {
+    if (-not $Process.WaitForExit(240000)) {
+        Stop-Process -Id $Process.Id -Force -ErrorAction SilentlyContinue
+        throw "$Label timed out after 240 seconds."
+    }
+}
 
-Write-Host "Installing 0.3.0 to $install"
-$old = Start-Process -FilePath $oldSetup -ArgumentList @(
-    "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=$install"
-) -Wait -PassThru
-if ($old.ExitCode -ne 0) { throw "0.3.0 setup exited $($old.ExitCode)." }
+function Stop-App {
+    Get-Process -Name "PsGuiBuilder", "Shellmason" -ErrorAction SilentlyContinue |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 1
+}
 
-$exe = Join-Path $install "PsGuiBuilder.exe"
-if (-not (Test-Path -LiteralPath $exe)) { throw "0.3.0 did not install PsGuiBuilder.exe." }
+function Uninstall-TestApp {
+    Stop-App
+    $unins = Join-Path $install "unins000.exe"
+    if (Test-Path -LiteralPath $unins) {
+        $proc = Start-Process -FilePath $unins -ArgumentList @("/VERYSILENT", "/NORESTART") -PassThru
+        Wait-Setup $proc "Uninstall"
+    }
+}
+
+function Install-030 {
+    if (Test-Path -LiteralPath $install) {
+        Uninstall-TestApp
+        if (Test-Path -LiteralPath $install) {
+            Remove-Item -LiteralPath $install -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    Write-Host "Installing 0.3.0 to $install"
+    $old = Start-Process -FilePath $oldSetup -ArgumentList @(
+        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=$install"
+    ) -PassThru
+    Wait-Setup $old "0.3.0 setup"
+    if ($old.ExitCode -ne 0) { throw "0.3.0 setup exited $($old.ExitCode)." }
+    $exe = Join-Path $install "PsGuiBuilder.exe"
+    if (-not (Test-Path -LiteralPath $exe)) { throw "0.3.0 did not install PsGuiBuilder.exe." }
+}
 
 function RelativePath([string] $base, [string] $full) {
     $prefix = $base.TrimEnd('\') + '\'
@@ -41,48 +68,33 @@ function RelativePath([string] $base, [string] $full) {
     return $full
 }
 
-$before = @{}
-Get-ChildItem -LiteralPath $install -Recurse -File | ForEach-Object {
-    $before[(RelativePath $install $_.FullName)] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+function Wait-MainWindow([string] $ProcessName, [string] $ExePath) {
+    $deadline = (Get-Date).AddSeconds(30)
+    do {
+        $procs = @(Get-Process -Name $ProcessName -ErrorAction SilentlyContinue | Where-Object {
+            try { $_.Path -eq $ExePath } catch { $false }
+        })
+        foreach ($proc in $procs) {
+            $proc.Refresh()
+            if ($proc.MainWindowTitle -eq "Shellmason") {
+                return $proc
+            }
+        }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $deadline)
+    throw "No $ProcessName window titled Shellmason for $ExePath."
 }
 
-$publish = Join-Path $root "artifacts\publish"
-$late = Get-ChildItem -LiteralPath $install -Recurse -File | Where-Object {
-    $rel = RelativePath $install $_.FullName
-    Test-Path -LiteralPath (Join-Path $publish $rel)
-} | Sort-Object Name | Select-Object -Last 1
-if ($null -eq $late) { throw "No file from 0.3.0 is also in the new publish folder." }
-Write-Host "Locking $($late.FullName)"
-
-$lockScript = Join-Path $work "hold-lock.ps1"
-Set-Content -LiteralPath $lockScript -Encoding ascii -Value @'
-param([string] $Path)
-# Read sharing lets the upgrade backup copy the file. The installer still cannot replace it.
-$stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
-try { Wait-Event -Timeout 900 } finally { $stream.Dispose() }
-'@
-$locker = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-File", $lockScript, "-Path", $late.FullName) -PassThru -WindowStyle Hidden
-Start-Sleep -Seconds 2
-
-try {
-    if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log -Force }
-    Write-Host "Running $setup and expecting the copy to fail"
-    $upgrade = Start-Process -FilePath $setup -ArgumentList @(
-        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CLOSEAPPLICATIONS",
-        "/RELAUNCH", "/DIR=$install", "/LOG=$log"
-    ) -Wait -PassThru
-    Write-Host "Upgrade exit code $($upgrade.ExitCode)"
-    if ($upgrade.ExitCode -eq 0) { throw "The upgrade was expected to fail while $([IO.Path]::GetFileName($late.FullName)) was locked." }
-
+function Assert-Restored($Before) {
     $missing = New-Object System.Collections.Generic.List[string]
-    foreach ($rel in $before.Keys) {
+    foreach ($rel in $Before.Keys) {
         $path = Join-Path $install $rel
         if (-not (Test-Path -LiteralPath $path)) {
             $missing.Add($rel)
             continue
         }
         $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
-        if ($hash -ne $before[$rel]) { $missing.Add("$rel hash changed") }
+        if ($hash -ne $Before[$rel]) { $missing.Add("$rel hash changed") }
     }
     if ($missing.Count -gt 0) {
         throw "The previous install was not restored:`n$($missing -join "`n")"
@@ -90,19 +102,117 @@ try {
     if (Test-Path -LiteralPath (Join-Path $install "Shellmason.exe")) {
         throw "Shellmason.exe was left behind after the failed upgrade."
     }
+}
 
-    $deadline = (Get-Date).AddSeconds(20)
-    $relaunched = @()
-    do {
-        $relaunched = @(Get-Process -Name "PsGuiBuilder" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })
-        if ($relaunched.Count -ge 1) { break }
-        Start-Sleep -Milliseconds 500
-    } while ((Get-Date) -lt $deadline)
-    if ($relaunched.Count -lt 1) { throw "The failed in-app upgrade did not reopen PsGuiBuilder.exe." }
-    if ($relaunched.Count -gt 1) { throw "The failed upgrade opened more than one PsGuiBuilder.exe." }
-    $relaunched | Stop-Process -Force
-    Start-Sleep -Seconds 1
+function Start-FileLock([string] $Path) {
+    $lockScript = Join-Path $work "hold-lock.ps1"
+    Set-Content -LiteralPath $lockScript -Encoding ascii -Value @'
+param([string] $LockedPath)
+# Read sharing lets the upgrade backup copy the file. The installer still cannot replace it.
+$stream = [System.IO.File]::Open($LockedPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+try { Start-Sleep -Seconds 120 } finally { $stream.Dispose() }
+'@
+    return Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-File", $lockScript, "-LockedPath", $Path) -PassThru -WindowStyle Hidden
+}
 
+Write-Host "Downloading Shellmason 0.3.0"
+Invoke-WebRequest -Uri "https://github.com/T2112/Shellmason/releases/download/v0.3.0/Shellmason-Setup-0.3.0.exe" -OutFile $oldSetup
+$publish = Join-Path $root "artifacts\publish"
+
+function Invoke-FailedUpgrade([string] $Label, [string[]] $SetupArgs, [string] $ExpectExe) {
+    Install-030
+    $exe = Join-Path $install "PsGuiBuilder.exe"
+    $before = @{}
+    Get-ChildItem -LiteralPath $install -Recurse -File | ForEach-Object {
+        $before[(RelativePath $install $_.FullName)] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+    }
+    $late = Get-ChildItem -LiteralPath $install -Recurse -File | Where-Object {
+        $rel = RelativePath $install $_.FullName
+        Test-Path -LiteralPath (Join-Path $publish $rel)
+    } | Sort-Object Name | Select-Object -Last 1
+    if ($null -eq $late) { throw "No file from 0.3.0 is also in the new publish folder." }
+    Write-Host "$Label locking $($late.Name)"
+    $locker = Start-FileLock $late.FullName
+    Start-Sleep -Seconds 2
+    $log = Join-Path $work "$Label.log"
+    if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log -Force }
+    try {
+        Write-Host "$Label running setup"
+        $upgrade = Start-Process -FilePath $setup -ArgumentList ($SetupArgs + @("/DIR=$install", "/LOG=$log")) -PassThru
+        Wait-Setup $upgrade $Label
+        Write-Host "$Label exit code $($upgrade.ExitCode)"
+        if ($upgrade.ExitCode -ne 5) {
+            throw "$Label expected Inno abort exit code 5, got $($upgrade.ExitCode)."
+        }
+        $logText = Get-Content -LiteralPath $log -Raw
+        if ($logText -notmatch "Restoring the previous program files") {
+            throw "$Label log did not record the restore."
+        }
+        Assert-Restored $before
+        $window = Wait-MainWindow ([IO.Path]::GetFileNameWithoutExtension($ExpectExe)) (Join-Path $install $ExpectExe)
+        if ($window.MainWindowTitle -ne "Shellmason") {
+            throw "$Label window title was '$($window.MainWindowTitle)'."
+        }
+        Stop-Process -Id $window.Id -Force
+        Write-Host "$Label restored 0.3.0 and reopened $($window.MainWindowTitle)."
+    }
+    finally {
+        if ($locker -and -not $locker.HasExited) {
+            Stop-Process -Id $locker.Id -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+try {
+    Invoke-FailedUpgrade "relaunch-flag" @(
+        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CLOSEAPPLICATIONS", "/RELAUNCH"
+    ) "PsGuiBuilder.exe"
+
+    # 0.3.0's updater arguments, with the program still open, and no /RELAUNCH.
+    Install-030
+    $exe = Join-Path $install "PsGuiBuilder.exe"
+    Start-Process -FilePath $exe -WorkingDirectory $install | Out-Null
+    $opened = Wait-MainWindow "PsGuiBuilder" $exe
+    Write-Host "0.3.0 is open as pid $($opened.Id) before the old-updater upgrade."
+    $before = @{}
+    Get-ChildItem -LiteralPath $install -Recurse -File | ForEach-Object {
+        $before[(RelativePath $install $_.FullName)] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+    }
+    $late = Get-ChildItem -LiteralPath $install -Recurse -File | Where-Object {
+        $rel = RelativePath $install $_.FullName
+        ($_.FullName -ne $exe) -and (Test-Path -LiteralPath (Join-Path $publish $rel))
+    } | Sort-Object Name | Select-Object -Last 1
+    $locker = Start-FileLock $late.FullName
+    Start-Sleep -Seconds 2
+    $log = Join-Path $work "old-updater.log"
+    try {
+        $upgrade = Start-Process -FilePath $setup -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CLOSEAPPLICATIONS",
+            "/DIR=$install", "/LOG=$log"
+        ) -PassThru
+        Wait-Setup $upgrade "old-updater"
+        if ($upgrade.ExitCode -ne 5) {
+            throw "old-updater expected Inno abort exit code 5, got $($upgrade.ExitCode)."
+        }
+        $logText = Get-Content -LiteralPath $log -Raw
+        if ($logText -notmatch "Restoring the previous program files") {
+            throw "old-updater log did not record the restore."
+        }
+        Assert-Restored $before
+        $window = Wait-MainWindow "PsGuiBuilder" $exe
+        if ($window.MainWindowTitle -ne "Shellmason") { throw "old-updater title was '$($window.MainWindowTitle)'." }
+        Stop-Process -Id $window.Id -Force
+        Write-Host "Old updater arguments reopened PsGuiBuilder without /RELAUNCH."
+    }
+    finally {
+        if ($locker -and -not $locker.HasExited) {
+            Stop-Process -Id $locker.Id -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    # Shortcut to the restored program, after the relaunch has been closed.
+    Install-030
+    $exe = Join-Path $install "PsGuiBuilder.exe"
     $shortcut = Join-Path $work "PsGuiBuilder.lnk"
     $shell = New-Object -ComObject WScript.Shell
     $link = $shell.CreateShortcut($shortcut)
@@ -110,25 +220,14 @@ try {
     $link.WorkingDirectory = $install
     $link.Save()
     Start-Process -FilePath $shortcut | Out-Null
-    $deadline = (Get-Date).AddSeconds(20)
-    $fromShortcut = @()
-    do {
-        $fromShortcut = @(Get-Process -Name "PsGuiBuilder" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })
-        if ($fromShortcut.Count -ge 1) { break }
-        Start-Sleep -Milliseconds 500
-    } while ((Get-Date) -lt $deadline)
-    if ($fromShortcut.Count -lt 1) { throw "The shortcut did not start PsGuiBuilder.exe." }
-    Start-Sleep -Seconds 3
-    $still = @(Get-Process -Name "PsGuiBuilder" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe -and -not $_.HasExited })
-    if ($still.Count -lt 1) { throw "PsGuiBuilder.exe exited immediately after the shortcut started it." }
-    $still | Stop-Process -Force
-    Write-Host "Failed upgrade restored 0.3.0 and the program started."
+    $fromShortcut = Wait-MainWindow "PsGuiBuilder" $exe
+    if ($fromShortcut.MainWindowTitle -ne "Shellmason") {
+        throw "Shortcut title was '$($fromShortcut.MainWindowTitle)'."
+    }
+    Stop-Process -Id $fromShortcut.Id -Force
+    Write-Host "Shortcut started PsGuiBuilder."
 }
 finally {
-    if ($locker -and -not $locker.HasExited) { Stop-Process -Id $locker.Id -Force -ErrorAction SilentlyContinue }
-    Get-Process -Name "PsGuiBuilder" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-    $unins = Join-Path $install "unins000.exe"
-    if (Test-Path -LiteralPath $unins) {
-        Start-Process -FilePath $unins -ArgumentList @("/VERYSILENT", "/NORESTART") -Wait -ErrorAction SilentlyContinue
-    }
+    Stop-App
+    Uninstall-TestApp
 }

@@ -202,6 +202,12 @@ public class RepositoryPresentationTests
         Assert.Contains("function CheckRunningApps: Integer;", setup, StringComparison.Ordinal);
         Assert.Contains("Log('Could not check whether the program is still running.", setup, StringComparison.Ordinal);
         Assert.Contains("CmdHas('/RELAUNCH')", setup, StringComparison.Ordinal);
+        Assert.Contains("CmdHas('/CLOSEAPPLICATIONS') and ClosedRunningApps", setup, StringComparison.Ordinal);
+        Assert.Contains("{commonappdata}\\Shellmason\\upgrade-backup", setup, StringComparison.Ordinal);
+        Assert.Contains("Protect-UpgradeBackup.ps1", setup, StringComparison.Ordinal);
+        Assert.Contains("BackupCreated", setup, StringComparison.Ordinal);
+        Assert.Contains("FolderBytes(Source) * 2", setup, StringComparison.Ordinal);
+        Assert.Contains("LowerCase(RelativeName)", setup, StringComparison.Ordinal);
         Assert.Contains("RuntimeKeep.txt", setup, StringComparison.Ordinal);
         Assert.Contains("function KeepListHas", setup, StringComparison.Ordinal);
         Assert.DoesNotContain("OldRuntimeSize", setup, StringComparison.Ordinal);
