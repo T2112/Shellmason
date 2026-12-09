@@ -61,7 +61,7 @@ public sealed class ProcessScriptInvoker : IScriptInvoker
             }
             else
             {
-                tempFile = Path.Combine(Path.GetTempPath(), "PsGuiBuilder-" + Guid.NewGuid().ToString("N") + ".ps1");
+                tempFile = CreateTempScriptPath();
                 await File.WriteAllTextAsync(tempFile, script, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), cancellationToken)
                     .ConfigureAwait(false);
                 startInfo.Arguments = arguments + " -File " + QuoteArgument(tempFile);
@@ -131,6 +131,9 @@ public sealed class ProcessScriptInvoker : IScriptInvoker
             }
         }
     }
+
+    internal static string CreateTempScriptPath() =>
+        Path.Combine(Path.GetTempPath(), "Shellmason-" + Guid.NewGuid().ToString("N") + ".ps1");
 
     private static void TryKill(Process process)
     {

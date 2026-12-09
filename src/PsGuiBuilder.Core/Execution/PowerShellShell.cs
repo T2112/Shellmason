@@ -15,7 +15,11 @@ public enum ScriptDelivery
 
 public sealed class PowerShellShell
 {
-    public const string ShellEnvironmentVariable = "PSGUIBUILDER_SHELL";
+    public const string ShellEnvironmentVariable = "SHELLMASON_SHELL";
+
+    // Still read when SHELLMASON_SHELL is unset, so an existing setup keeps its shell.
+    public const string LegacyShellEnvironmentVariable = "PSGUIBUILDER_SHELL";
+
     public const string LaunchArguments =
         "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text";
 
@@ -110,13 +114,12 @@ public static class PowerShellLocator
             return new ShellResolution(PowerShellShell.ForExecutable(windows), null, null);
         }
 
-        var overridePath = environment(PowerShellShell.ShellEnvironmentVariable);
-        if (!string.IsNullOrWhiteSpace(overridePath))
+        if (TryReadShellOverride(environment, out var variable, out var overridePath))
         {
             var chosen = overridePath.Trim();
             if (IsFilePath(chosen) && !exists(chosen))
             {
-                return new ShellResolution(null, null, "PSGUIBUILDER_SHELL does not exist: " + chosen);
+                return new ShellResolution(null, null, variable + " does not exist: " + chosen);
             }
 
             return new ShellResolution(PowerShellShell.ForExecutable(chosen), null, null);
@@ -131,6 +134,21 @@ public static class PowerShellLocator
             return new ShellResolution(PowerShellShell.ForExecutable(fallback), PwshFallbackMessage, null);
 
         return new ShellResolution(null, null, "PowerShell 7 (pwsh) was not found, and Windows PowerShell 5.1 is not available.");
+    }
+
+    private static bool TryReadShellOverride(
+        Func<string, string?> environment,
+        out string variable,
+        out string path)
+    {
+        variable = PowerShellShell.ShellEnvironmentVariable;
+        path = environment(variable) ?? "";
+        if (!string.IsNullOrWhiteSpace(path))
+            return true;
+
+        variable = PowerShellShell.LegacyShellEnvironmentVariable;
+        path = environment(variable) ?? "";
+        return !string.IsNullOrWhiteSpace(path);
     }
 
     private static string? FindPwsh(Func<string, bool> exists)

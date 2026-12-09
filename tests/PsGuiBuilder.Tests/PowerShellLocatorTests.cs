@@ -46,4 +46,69 @@ public class PowerShellLocatorTests
         Assert.Null(chosen.Notice);
         Assert.Null(chosen.Error);
     }
+
+    [Fact]
+    public void Legacy_environment_override_is_used_when_the_new_variable_is_unset()
+    {
+        var chosen = PowerShellLocator.Resolve(
+            PowerShellEdition.PowerShell7,
+            name => name == PowerShellShell.LegacyShellEnvironmentVariable ? "pwsh" : null,
+            _ => false);
+
+        Assert.Equal("pwsh", chosen.Shell!.FileName);
+        Assert.Null(chosen.Notice);
+        Assert.Null(chosen.Error);
+    }
+
+    [Fact]
+    public void Blank_new_environment_override_falls_back_to_the_legacy_variable()
+    {
+        var chosen = PowerShellLocator.Resolve(
+            PowerShellEdition.PowerShell7,
+            name => name == PowerShellShell.ShellEnvironmentVariable ? "  "
+                : name == PowerShellShell.LegacyShellEnvironmentVariable ? "pwsh"
+                : null,
+            _ => false);
+
+        Assert.Equal("pwsh", chosen.Shell!.FileName);
+        Assert.Null(chosen.Error);
+    }
+
+    [Fact]
+    public void New_environment_override_wins_over_the_legacy_variable()
+    {
+        var current = Path.Combine(Path.GetTempPath(), "shellmason-current", "pwsh");
+        var legacy = Path.Combine(Path.GetTempPath(), "shellmason-legacy", "powershell");
+        var chosen = PowerShellLocator.Resolve(
+            PowerShellEdition.PowerShell7,
+            name => name == PowerShellShell.ShellEnvironmentVariable ? current
+                : name == PowerShellShell.LegacyShellEnvironmentVariable ? legacy
+                : null,
+            _ => true);
+
+        Assert.Equal(current, chosen.Shell!.FileName);
+        Assert.Null(chosen.Error);
+    }
+
+    [Fact]
+    public void A_missing_override_names_the_variable_that_supplied_it()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), "shellmason-missing", "pwsh");
+        var legacy = Path.Combine(Path.GetTempPath(), "shellmason-legacy", "powershell");
+        var current = PowerShellLocator.Resolve(
+            PowerShellEdition.PowerShell7,
+            name => name == PowerShellShell.ShellEnvironmentVariable ? missing : legacy,
+            _ => false);
+
+        Assert.Null(current.Shell);
+        Assert.Equal(PowerShellShell.ShellEnvironmentVariable + " does not exist: " + missing, current.Error);
+
+        var fallback = PowerShellLocator.Resolve(
+            PowerShellEdition.PowerShell7,
+            name => name == PowerShellShell.LegacyShellEnvironmentVariable ? legacy : "  ",
+            _ => false);
+
+        Assert.Null(fallback.Shell);
+        Assert.Equal(PowerShellShell.LegacyShellEnvironmentVariable + " does not exist: " + legacy, fallback.Error);
+    }
 }

@@ -2,10 +2,15 @@
 
 Versions follow the `VERSION` file. A `v*` tag on that version publishes the GitHub Release. Each section is what shipped in that version.
 
-## Unreleased
+## 0.5.0
 
-- In-app updates fail closed. If the SHA-256 checksum is missing, cannot be fetched, cannot be parsed, or does not match the downloaded installer, Shellmason deletes the download, does not start it, writes the reason to `%APPDATA%\Shellmason\update.log`, and shows that the update was blocked because it could not be verified, with a link to the releases page. The checksum is the `.sha256` file on the same GitHub release. It checks integrity, not authenticity. The installer is not code-signed. The download stays open from that check until the installer is started, and the checksum is checked again immediately before start.
-- An installed copy of v0.4.0 or earlier still runs that version's updater. These checks start with the first release that includes this code.
+- In-app updates fail closed. If the SHA-256 checksum is missing, cannot be fetched, cannot be parsed, or does not match the downloaded installer, Shellmason deletes the download, does not start it, writes the reason to `%APPDATA%\Shellmason\update.log`, and shows that the update was blocked because it could not be verified, with a link to the releases page. The checksum is the `.sha256` file on the same GitHub release. The download stays open from that check until the installer is started, and the checksum is checked again immediately before start.
+- The installers are not code-signed. The checksum proves the download is intact, not who made it.
+- Users on v0.4.0 or earlier still have the old updater, so the checksum protection starts working only after they install 0.5.0. They get 0.5.0 through the old updater or a manual install.
+- The core library, the elevated helper, and the in-process PowerShell host describe themselves as Shellmason.
+- The example registry key in the command tree is `HKCU:\Software\Shellmason`.
+- A long command that is written to a temporary script is named `Shellmason-<guid>.ps1`.
+- `SHELLMASON_SHELL` chooses the PowerShell 7 executable. `PSGUIBUILDER_SHELL` is still read when `SHELLMASON_SHELL` is not set. A command that asks for Windows PowerShell 5.1 ignores both.
 
 ## 0.4.0
 

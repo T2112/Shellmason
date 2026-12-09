@@ -52,6 +52,8 @@ public class RepositoryPresentationTests
         Assert.Contains("scripts/New-ReleaseNotes.ps1", readme, StringComparison.Ordinal);
         Assert.Contains("[CHANGELOG.md](CHANGELOG.md)", readme, StringComparison.Ordinal);
         Assert.Contains("https://github.com/T2112/Shellmason/issues", readme, StringComparison.Ordinal);
+        Assert.Contains("Point `SHELLMASON_SHELL` at a PowerShell 7 executable", readme, StringComparison.Ordinal);
+        Assert.Contains("When `SHELLMASON_SHELL` is not set, `PSGUIBUILDER_SHELL` is still read.", readme, StringComparison.Ordinal);
     }
 
     [Fact]

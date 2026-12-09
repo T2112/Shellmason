@@ -17,8 +17,34 @@ public class ChangelogTests
     {
         var changelog = ChangelogText();
         var version = File.ReadAllText(Path.Combine(Path.GetDirectoryName(Repo.CommandTreePath())!, "VERSION")).Trim();
-        Assert.Equal("0.4.0", version);
-        var rename = Changelog.Section(changelog, version);
+        Assert.Equal("0.5.0", version);
+        var release = Changelog.Section(changelog, version);
+        Assert.NotNull(release);
+        Assert.Contains("fail closed", release, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("The installers are not code-signed.", release, StringComparison.Ordinal);
+        Assert.Contains("proves the download is intact, not who made it", release, StringComparison.Ordinal);
+        Assert.Contains("still have the old updater", release, StringComparison.Ordinal);
+        Assert.Contains("checksum protection starts working only after they install 0.5.0", release, StringComparison.Ordinal);
+        Assert.Contains("through the old updater or a manual install", release, StringComparison.Ordinal);
+        Assert.Contains("`SHELLMASON_SHELL`", release, StringComparison.Ordinal);
+        Assert.Contains("`PSGUIBUILDER_SHELL` is still read when `SHELLMASON_SHELL` is not set.", release, StringComparison.Ordinal);
+        Assert.Contains("`HKCU:\\Software\\Shellmason`", release, StringComparison.Ordinal);
+        Assert.Contains("`Shellmason-<guid>.ps1`", release, StringComparison.Ordinal);
+        Assert.DoesNotContain("ps-gui-builder", release, StringComparison.OrdinalIgnoreCase);
+
+        var notes = Changelog.ReleaseNotes(changelog, version);
+        Assert.NotNull(notes);
+        Assert.EndsWith(Changelog.OwnershipNote, notes, StringComparison.Ordinal);
+        Assert.Contains("## 0.5.0", notes, StringComparison.Ordinal);
+        Assert.DoesNotContain("## 0.4.0", notes, StringComparison.Ordinal);
+        var prompt = Changelog.ForPrompt(notes, version);
+        Assert.Contains("checksum protection starts working only after they install 0.5.0", prompt, StringComparison.Ordinal);
+        Assert.Contains("`SHELLMASON_SHELL`", prompt, StringComparison.Ordinal);
+        Assert.Contains("not code-signed", prompt, StringComparison.Ordinal);
+        Assert.Contains("intact, not who made it", prompt, StringComparison.Ordinal);
+        Assert.Contains(Changelog.OwnershipNote, prompt, StringComparison.Ordinal);
+
+        var rename = Changelog.Section(changelog, "0.4.0");
         Assert.NotNull(rename);
         Assert.Contains("Shellmason.exe", rename, StringComparison.Ordinal);
         Assert.Contains("Shellmason-Setup-<version>.exe", rename, StringComparison.Ordinal);
@@ -26,12 +52,8 @@ public class ChangelogTests
         Assert.Contains("%APPDATA%\\PsGuiBuilder", rename, StringComparison.Ordinal);
         Assert.Contains("https://github.com/T2112/Shellmason", rename, StringComparison.Ordinal);
         Assert.DoesNotContain("ps-gui-builder", rename, StringComparison.OrdinalIgnoreCase);
-
-        var notes = Changelog.ReleaseNotes(changelog, version);
-        Assert.NotNull(notes);
-        Assert.EndsWith(Changelog.OwnershipNote, notes, StringComparison.Ordinal);
-        Assert.Contains("## 0.4.0", notes, StringComparison.Ordinal);
-        Assert.DoesNotContain("## 0.3.0", notes, StringComparison.Ordinal);
+        Assert.DoesNotContain("SHELLMASON_SHELL", rename, StringComparison.Ordinal);
+        Assert.Contains("`PSGUIBUILDER_SHELL` is unchanged.", rename, StringComparison.Ordinal);
 
         var current = Changelog.Section(changelog, "0.3.0");
         var icon = Changelog.Section(changelog, "v0.2.0");
@@ -52,6 +74,7 @@ public class ChangelogTests
         Assert.Contains("self-contained win-x64", first, StringComparison.Ordinal);
         Assert.Null(Changelog.Section(changelog, "0.9.0"));
         Assert.Null(Changelog.ReleaseNotes(changelog, "9.9.9"));
+        Assert.DoesNotContain("## Unreleased", changelog, StringComparison.Ordinal);
     }
 
     [Fact]

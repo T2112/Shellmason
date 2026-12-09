@@ -74,6 +74,10 @@ public class CommandTreeCatalogTests
         var machine = Find("Create a virtual machine");
         Assert.True(machine.RequiresAdmin);
         Assert.Contains(machine.Parameters, parameter => parameter.Type == ParameterType.Number);
+
+        var key = Find("Create a registry key");
+        var path = key.Parameters.Single(parameter => parameter.Name == "path");
+        Assert.Equal(@"HKCU:\Software\Shellmason", path.Placeholder);
     }
 
     private CommandDefinition Find(string name)
