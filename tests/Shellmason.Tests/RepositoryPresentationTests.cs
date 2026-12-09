@@ -214,7 +214,9 @@ public class RepositoryPresentationTests
         Assert.DoesNotContain("ExtractFileName(Parent), 'Temp'", setup, StringComparison.Ordinal);
         Assert.Contains("procedure ShowNotice(const Message: String);", setup, StringComparison.Ordinal);
         Assert.Contains("ExecAsOriginalUser(PowershellExe,", setup, StringComparison.Ordinal);
-        Assert.Contains("function BackupIsOlderThanInstalled: Boolean;", setup, StringComparison.Ordinal);
+        Assert.DoesNotContain("function BackupIsOlderThanInstalled", setup, StringComparison.Ordinal);
+        Assert.Contains("The previous version will be put back.", setup, StringComparison.Ordinal);
+        Assert.Contains("[Run] postinstall is processed after ssPostInstall", setup, StringComparison.Ordinal);
         Assert.Contains("Could not remove the upgrade backup at ", setup, StringComparison.Ordinal);
         Assert.Contains("InstallManifest.txt", setup, StringComparison.Ordinal);
         Assert.Contains("function ShippedManifestMatches: Boolean;", setup, StringComparison.Ordinal);

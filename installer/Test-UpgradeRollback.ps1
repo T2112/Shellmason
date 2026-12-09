@@ -257,12 +257,37 @@ function Invoke-BadManifest {
         $backup = Join-Path $env:ProgramFiles "Shellmason.upgrade-backup\BACKUP.COMPLETE"
         if (-not (Test-Path -LiteralPath $backup)) { throw "bad-manifest backup marker is gone." }
         Assert-Restored $before
+        $unins = Join-Path $install "unins000.exe"
+        if (-not $before.ContainsKey("unins000.dat") -or -not $before.ContainsKey("unins000.exe")) {
+            throw "0.3.0 did not have unins000.dat and unins000.exe to compare."
+        }
+        Write-Host "bad-manifest unins000.dat and unins000.exe match the 0.3.0 copies."
         $shell = New-Object -ComObject WScript.Shell
         $lnk = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Shellmason\Shellmason.lnk"
         if (-not (Test-Path -LiteralPath $lnk)) { throw "Start menu shortcut is missing." }
         $target = $shell.CreateShortcut($lnk).TargetPath
-        if (-not (Test-Path -LiteralPath $target)) { throw "Shortcut target does not exist: $target" }
+        if ($target -ne $exe) { throw "Start menu shortcut target '$target' is not $exe." }
         Write-Host "bad-manifest shortcut target $target"
+        $desktopDirs = @(
+            [Environment]::GetFolderPath("Desktop"),
+            (Join-Path $env:Public "Desktop")
+        ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
+        $desktopHits = New-Object System.Collections.Generic.List[string]
+        $installPrefix = $install.TrimEnd('\') + '\'
+        foreach ($dir in $desktopDirs) {
+            foreach ($item in @(Get-ChildItem -LiteralPath $dir -Filter "*.lnk" -File -ErrorAction SilentlyContinue)) {
+                $deskTarget = $shell.CreateShortcut($item.FullName).TargetPath
+                $underInstall = $deskTarget.StartsWith($installPrefix, [System.StringComparison]::OrdinalIgnoreCase)
+                $named = ($item.Name -eq "Shellmason.lnk") -or ($item.Name -eq "PsGuiBuilder.lnk")
+                if (-not $underInstall -and -not $named) { continue }
+                if ($deskTarget -ne $exe) { throw "Desktop shortcut $($item.FullName) target '$deskTarget' is not $exe." }
+                $desktopHits.Add($item.FullName)
+                Write-Host "bad-manifest desktop shortcut $($item.FullName) -> $deskTarget"
+            }
+        }
+        if ($desktopHits.Count -eq 0) {
+            Write-Host "bad-manifest no desktop shortcut was created, and none is left pointing at the install folder."
+        }
         $display = (Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{E4B7C2A1-9F30-4D6E-8A12-5C7B9E0D3F48}_is1").DisplayVersion
         if ($display -ne "0.3.0") { throw "DisplayVersion was '$display'." }
         $tempAfter = @(Get-ChildItem -LiteralPath $tempRoot -Directory -Filter "is-*.tmp" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
@@ -272,6 +297,15 @@ function Invoke-BadManifest {
         if ($window.MainWindowTitle -ne "Shellmason") { throw "bad-manifest title was '$($window.MainWindowTitle)'." }
         Stop-Process -Id $window.Id -Force
         Write-Host "bad-manifest restored 0.3.0, kept the backup, and relaunched PsGuiBuilder."
+        if (-not (Test-Path -LiteralPath $unins)) { throw "Restored unins000.exe is missing." }
+        $removed = Start-Process -FilePath $unins -ArgumentList @("/VERYSILENT", "/NORESTART") -PassThru
+        Wait-Setup $removed "bad-manifest uninstall"
+        if ($removed.ExitCode -ne 0) { throw "Restored uninstaller exited $($removed.ExitCode)." }
+        foreach ($name in @("PsGuiBuilder.exe", "Shellmason.exe", "unins000.exe", "unins000.dat")) {
+            $leftBehind = Join-Path $install $name
+            if (Test-Path -LiteralPath $leftBehind) { throw "Uninstall left $leftBehind." }
+        }
+        Write-Host "bad-manifest uninstaller removed the restored 0.3.0 files."
     }
     finally {
         [System.IO.File]::WriteAllBytes($manifest, $savedManifest)

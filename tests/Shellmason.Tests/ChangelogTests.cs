@@ -38,6 +38,8 @@ public class ChangelogTests
         Assert.Contains("matches the manifest shipped with setup", release, StringComparison.Ordinal);
         Assert.Contains("exits with code 5, the same code as a copy that was aborted", release, StringComparison.Ordinal);
         Assert.Contains("points the shortcuts at the restored program", release, StringComparison.Ordinal);
+        Assert.Contains("An interactive install shows that notice once.", release, StringComparison.Ordinal);
+        Assert.Contains("will be put back", release, StringComparison.Ordinal);
         Assert.Contains("Reinstall Shellmason from the setup file by hand.", release, StringComparison.Ordinal);
         Assert.Contains("If the backup folder cannot be removed", release, StringComparison.Ordinal);
         Assert.Contains("Shortcuts and the uninstall registry entry are not in the backup.", release, StringComparison.Ordinal);

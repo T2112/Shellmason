@@ -272,6 +272,9 @@ end;
 
 function ShouldOfferLaunch: Boolean;
 begin
+  // [Run] postinstall is processed after ssPostInstall, when Finish is clicked
+  // or when a silent install ends. The check has already set the flags by then,
+  // so Launch is not offered and the new program is not started.
   Result := ClosedRunningApps and (not VerificationFailed) and (not ManifestCheckFailed);
 end;
 
@@ -287,7 +290,7 @@ begin
         'Shellmason could not run the install check. Reinstall from the setup file by hand.'
     else
       WizardForm.FinishedLabel.Caption :=
-        'The new files did not match. The previous version was put back.';
+        'The new files did not match. The previous version will be put back.';
     WizardForm.YesRadio.Checked := False;
     WizardForm.NoRadio.Checked := True;
   except
@@ -514,59 +517,6 @@ begin
     Result := Trim(Value);
 end;
 
-function VersionPart(var Text: String): Integer;
-var
-  Dot: Integer;
-  Part: String;
-begin
-  Dot := Pos('.', Text);
-  if Dot = 0 then
-  begin
-    Part := Text;
-    Text := '';
-  end
-  else
-  begin
-    Part := Copy(Text, 1, Dot - 1);
-    Text := Copy(Text, Dot + 1, 999);
-  end;
-  if Part = '' then
-    Result := 0
-  else
-    Result := StrToIntDef(Part, -1);
-end;
-
-function VersionOlder(const Left, Right: String): Boolean;
-var
-  LeftText, RightText: String;
-  LeftPart, RightPart, Index: Integer;
-begin
-  { An unreadable backup version is treated as older than a known install. }
-  Result := True;
-  LeftText := Trim(Left);
-  RightText := Trim(Right);
-  if RightText = '' then
-  begin
-    Result := False;
-    exit;
-  end;
-  if LeftText = '' then
-    exit;
-  for Index := 1 to 3 do
-  begin
-    LeftPart := VersionPart(LeftText);
-    RightPart := VersionPart(RightText);
-    if (LeftPart < 0) or (RightPart < 0) then
-      exit;
-    if LeftPart <> RightPart then
-    begin
-      Result := LeftPart < RightPart;
-      exit;
-    end;
-  end;
-  Result := False;
-end;
-
 function BackupRecordedVersion: String;
 var
   Text: AnsiString;
@@ -574,11 +524,6 @@ begin
   Result := '';
   if LoadStringFromFile(BackupMarker, Text) then
     Result := Trim(String(Text));
-end;
-
-function BackupIsOlderThanInstalled: Boolean;
-begin
-  Result := VersionOlder(BackupRecordedVersion, InstalledDisplayVersion);
 end;
 
 procedure DiscardBackup;
@@ -1131,10 +1076,10 @@ var
 begin
   Log(Message);
   if not WizardSilent then
+  begin
     MsgBox(Message, mbError, MB_OK);
-  // Silent setup has no wizard. Interactive setup already closed the finish page,
-  // so both modes also get a window that stays up after setup exits.
-  // Not the setup temp directory: setup deletes that when it exits, and this notice must outlive setup.
+    exit;
+  end;
   Script := NoticeScriptPath;
   if not SaveStringToFile(Script,
     'Add-Type -AssemblyName System.Windows.Forms' + #13#10 +
