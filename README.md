@@ -61,7 +61,7 @@ On launch, and from Help > Check for updates, Shellmason asks `https://api.githu
 
 The update fails closed. Shellmason also downloads `Shellmason-Setup-<version>.exe.sha256` from that same GitHub release and compares it to the installer. If the checksum is missing, cannot be fetched, cannot be parsed, or does not match the file, Shellmason deletes the download and does not start it. You see a plain error that the update was blocked because it could not be verified, with a link to the [releases page](https://github.com/T2112/Shellmason/releases/latest) so you can download the installer yourself. The reason is written to `%APPDATA%\Shellmason\update.log`. The file stays open from that check until the installer is started, and the checksum is checked again immediately before start.
 
-The checksum comes from the same GitHub release as the installer. It verifies integrity, not authenticity. The installer is not code-signed. An installed copy of v0.4.0 or earlier still runs that version's updater. This check starts with the first release that includes it.
+The checksum comes from the same GitHub release as the installer. The installers are not code-signed. The checksum proves the download is intact, not who made it. Users on v0.4.0 or earlier still have the old updater, so the checksum protection starts working only after they install 0.5.0. They get 0.5.0 through the old updater or a manual install.
 
 ## Usage
 
