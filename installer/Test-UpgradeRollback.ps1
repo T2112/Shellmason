@@ -143,6 +143,7 @@ function Invoke-FailedUpgrade([string] $Label, [string[]] $SetupArgs, [string] $
         Wait-Setup $upgrade $Label
         Write-Host "$Label exit code $($upgrade.ExitCode)"
         if ($upgrade.ExitCode -ne 5) {
+            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Select-Object -Last 80 | ForEach-Object { Write-Host $_ } }
             throw "$Label expected Inno abort exit code 5, got $($upgrade.ExitCode)."
         }
         $logText = Get-Content -LiteralPath $log -Raw
@@ -230,6 +231,7 @@ try {
         $upgrade = Start-Process -FilePath $copied -ArgumentList ($oldUpdaterArgs + @("/DIR=$install", "/LOG=$log")) -PassThru
         Wait-Setup $upgrade "old-updater-abort"
         if ($upgrade.ExitCode -ne 5) {
+            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Select-Object -Last 80 | ForEach-Object { Write-Host $_ } }
             throw "old-updater-abort expected Inno abort exit code 5, got $($upgrade.ExitCode)."
         }
         $logText = Get-Content -LiteralPath $log -Raw
@@ -257,6 +259,7 @@ try {
     $upgrade = Start-Process -FilePath $copied -ArgumentList ($oldUpdaterArgs + @("/DIR=$install", "/LOG=$log")) -PassThru
     Wait-Setup $upgrade "old-updater-success"
     if ($upgrade.ExitCode -ne 0) {
+        if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Select-Object -Last 80 | ForEach-Object { Write-Host $_ } }
         throw "old-updater-success expected exit 0, got $($upgrade.ExitCode)."
     }
     $newExe = Join-Path $install "Shellmason.exe"

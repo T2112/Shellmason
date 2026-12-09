@@ -351,7 +351,8 @@ var
   Code: Integer;
   Params: String;
 begin
-  Params := QuoteArg(Source) + ' ' + QuoteArg(Dest) + ' /MIR /COPY:DAT /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NP';
+  { /B reads a file that is open for reading, which the upgrade backup has to copy. }
+  Params := QuoteArg(Source) + ' ' + QuoteArg(Dest) + ' /MIR /COPY:DAT /XJ /B /R:1 /W:1 /NFL /NDL /NJH /NJS /NP';
   if not Exec(ExpandConstant('{sys}\robocopy.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code) then
   begin
     Log('Could not start robocopy.');
@@ -420,7 +421,8 @@ end;
 function RunBackupGuard(const Mode: String): Boolean;
 var
   Code: Integer;
-  Params: String;
+  Params, ErrorFile: String;
+  Text: AnsiString;
 begin
   try
     ExtractTemporaryFile('Protect-UpgradeBackup.ps1');
@@ -429,9 +431,13 @@ begin
     Result := False;
     exit;
   end;
+  ErrorFile := ExpandConstant('{tmp}\backup-guard-error.txt');
+  if FileExists(ErrorFile) then
+    DeleteFile(ErrorFile);
   Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' +
     QuoteArg(ExpandConstant('{tmp}\Protect-UpgradeBackup.ps1')) +
-    ' -Mode ' + Mode + ' -Path ' + QuoteArg(BackupRoot);
+    ' -Mode ' + Mode + ' -Path ' + QuoteArg(BackupRoot) +
+    ' -ErrorLog ' + QuoteArg(ErrorFile);
   if not Exec(PowershellExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code) then
   begin
     Log('Could not start the upgrade-backup check.');
@@ -440,7 +446,12 @@ begin
   end;
   Result := Code = 0;
   if not Result then
-    Log('Upgrade backup check ' + Mode + ' failed with exit code ' + IntToStr(Code) + '.');
+  begin
+    if LoadStringFromFile(ErrorFile, Text) then
+      Log('Upgrade backup check ' + Mode + ' failed: ' + Trim(String(Text)))
+    else
+      Log('Upgrade backup check ' + Mode + ' failed with exit code ' + IntToStr(Code) + '.');
+  end;
 end;
 
 function RestoreBackup: Boolean;

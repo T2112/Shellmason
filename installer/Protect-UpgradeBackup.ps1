@@ -13,8 +13,17 @@ param(
     [string] $Mode,
 
     [Parameter(Mandatory = $true)]
-    [string] $Path
+    [string] $Path,
+
+    [string] $ErrorLog
 )
+
+trap {
+    if ($ErrorLog) {
+        Set-Content -LiteralPath $ErrorLog -Value ("{0}" -f $_.Exception.Message) -Encoding Ascii
+    }
+    exit 1
+}
 
 $ErrorActionPreference = "Stop"
 $AdminSid = "S-1-5-32-544"
@@ -96,7 +105,7 @@ function Assert-ParentNotWritableByUsers([string] $Root) {
             catch { continue }
         }
         if (($blocked -contains $sid) -and (([int]$rule.FileSystemRights -band $create) -ne 0)) {
-            throw "Users or Authenticated Users can create items in $parent."
+            throw "Users or Authenticated Users can create items in $parent ($sid rights=$([int]$rule.FileSystemRights))."
         }
     }
 }
@@ -127,8 +136,8 @@ if ($Mode -eq "Lock") {
     & icacls.exe $Path /remove:g "*S-1-5-32-545" "*S-1-5-11" "*S-1-1-0" "*${AdminSid}" "*${SystemSid}" | Out-Null
     & icacls.exe $Path /grant:r "*${AdminSid}:(OI)(CI)F" "*${SystemSid}:(OI)(CI)F" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "icacls /grant failed: $LASTEXITCODE" }
-    & icacls.exe $Path /setowner "*${AdminSid}" /T /C | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "icacls /setowner failed: $LASTEXITCODE" }
+    & takeown.exe /F $Path /A /R /D Y | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "takeown failed: $LASTEXITCODE" }
     exit 0
 }
 
