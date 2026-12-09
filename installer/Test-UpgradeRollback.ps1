@@ -4,8 +4,9 @@
 #
 # Install the real 0.3.0 release, lock a shared DLL so the new setup fails while
 # copying, and require the previous program files to come back. The window title
-# has to be Shellmason. A second run uses the 0.3.0 updater arguments, with the
-# program still open and without /RELAUNCH, and requires that same relaunch.
+# has to be Shellmason. A second run copies setup into %TEMP%\Shellmason-update-<guid>,
+# uses the 0.3.0 updater arguments, and kills the program before setup starts,
+# the way that updater quits. It requires a relaunch after an abort and after success.
 
 $ErrorActionPreference = "Stop"
 
@@ -163,55 +164,37 @@ function Invoke-FailedUpgrade([string] $Label, [string[]] $SetupArgs, [string] $
     }
 }
 
+function Copy-SetupToUpdateFolder {
+    $folder = Join-Path $env:TEMP ("Shellmason-update-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $folder | Out-Null
+    $dest = Join-Path $folder (Split-Path -Leaf $setup)
+    Copy-Item -LiteralPath $setup -Destination $dest
+    return $dest
+}
+
+# The real updater starts the program, then quits it before setup lists processes.
+function Stop-AppBeforeSetup {
+    $exe = Join-Path $install "PsGuiBuilder.exe"
+    Start-Process -FilePath $exe -WorkingDirectory $install | Out-Null
+    $opened = Wait-MainWindow "PsGuiBuilder" $exe
+    Write-Host "Stopping PsGuiBuilder pid $($opened.Id) before setup starts."
+    Stop-Process -Id $opened.Id -Force
+    $deadline = (Get-Date).AddSeconds(15)
+    do {
+        $left = @(Get-Process -Name "PsGuiBuilder" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })
+        if ($left.Count -eq 0) { return }
+        Start-Sleep -Milliseconds 200
+    } while ((Get-Date) -lt $deadline)
+    throw "PsGuiBuilder.exe was still running when setup was about to start."
+}
+
+$oldUpdaterArgs = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CLOSEAPPLICATIONS")
+
 try {
     Invoke-FailedUpgrade "relaunch-flag" @(
         "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CLOSEAPPLICATIONS", "/RELAUNCH"
     ) "PsGuiBuilder.exe"
 
-    # 0.3.0's updater arguments, with the program still open, and no /RELAUNCH.
-    Install-030
-    $exe = Join-Path $install "PsGuiBuilder.exe"
-    Start-Process -FilePath $exe -WorkingDirectory $install | Out-Null
-    $opened = Wait-MainWindow "PsGuiBuilder" $exe
-    Write-Host "0.3.0 is open as pid $($opened.Id) before the old-updater upgrade."
-    $before = @{}
-    Get-ChildItem -LiteralPath $install -Recurse -File | ForEach-Object {
-        $before[(RelativePath $install $_.FullName)] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
-    }
-    $late = Get-ChildItem -LiteralPath $install -Recurse -File | Where-Object {
-        $rel = RelativePath $install $_.FullName
-        ($_.FullName -ne $exe) -and (Test-Path -LiteralPath (Join-Path $publish $rel))
-    } | Sort-Object Name | Select-Object -Last 1
-    $locker = Start-FileLock $late.FullName
-    Start-Sleep -Seconds 2
-    $log = Join-Path $work "old-updater.log"
-    try {
-        $upgrade = Start-Process -FilePath $setup -ArgumentList @(
-            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CLOSEAPPLICATIONS",
-            "/DIR=$install", "/LOG=$log"
-        ) -PassThru
-        Wait-Setup $upgrade "old-updater"
-        if ($upgrade.ExitCode -ne 5) {
-            throw "old-updater expected Inno abort exit code 5, got $($upgrade.ExitCode)."
-        }
-        $logText = Get-Content -LiteralPath $log -Raw
-        if ($logText -notmatch "Restoring the previous program files") {
-            throw "old-updater log did not record the restore."
-        }
-        Assert-Restored $before
-        $window = Wait-MainWindow "PsGuiBuilder" $exe
-        if ($window.MainWindowTitle -ne "Shellmason") { throw "old-updater title was '$($window.MainWindowTitle)'." }
-        Stop-Process -Id $window.Id -Force
-        Write-Host "Old updater arguments reopened PsGuiBuilder without /RELAUNCH."
-    }
-    finally {
-        if ($locker -and -not $locker.HasExited) {
-            Stop-Process -Id $locker.Id -Force -ErrorAction SilentlyContinue
-        }
-    }
-
-    # Shortcut to the restored program, after the relaunch has been closed.
-    Install-030
     $exe = Join-Path $install "PsGuiBuilder.exe"
     $shortcut = Join-Path $work "PsGuiBuilder.lnk"
     $shell = New-Object -ComObject WScript.Shell
@@ -226,6 +209,64 @@ try {
     }
     Stop-Process -Id $fromShortcut.Id -Force
     Write-Host "Shortcut started PsGuiBuilder."
+
+    # Abort with the 0.3.0 argument list, from the updater's download folder, app already gone.
+    Install-030
+    Stop-AppBeforeSetup
+    $before = @{}
+    Get-ChildItem -LiteralPath $install -Recurse -File | ForEach-Object {
+        $before[(RelativePath $install $_.FullName)] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+    }
+    $late = Get-ChildItem -LiteralPath $install -Recurse -File | Where-Object {
+        $rel = RelativePath $install $_.FullName
+        Test-Path -LiteralPath (Join-Path $publish $rel)
+    } | Sort-Object Name | Select-Object -Last 1
+    $locker = Start-FileLock $late.FullName
+    Start-Sleep -Seconds 2
+    $log = Join-Path $work "old-updater-abort.log"
+    $copied = Copy-SetupToUpdateFolder
+    try {
+        Write-Host "Aborting from $copied"
+        $upgrade = Start-Process -FilePath $copied -ArgumentList ($oldUpdaterArgs + @("/DIR=$install", "/LOG=$log")) -PassThru
+        Wait-Setup $upgrade "old-updater-abort"
+        if ($upgrade.ExitCode -ne 5) {
+            throw "old-updater-abort expected Inno abort exit code 5, got $($upgrade.ExitCode)."
+        }
+        $logText = Get-Content -LiteralPath $log -Raw
+        if ($logText -notmatch "Restoring the previous program files") {
+            throw "old-updater-abort log did not record the restore."
+        }
+        Assert-Restored $before
+        $window = Wait-MainWindow "PsGuiBuilder" $exe
+        if ($window.MainWindowTitle -ne "Shellmason") { throw "old-updater-abort title was '$($window.MainWindowTitle)'." }
+        Stop-Process -Id $window.Id -Force
+        Write-Host "Old updater abort reopened PsGuiBuilder without /RELAUNCH."
+    }
+    finally {
+        if ($locker -and -not $locker.HasExited) {
+            Stop-Process -Id $locker.Id -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    # Successful silent install from that same download folder, app already gone.
+    Install-030
+    Stop-AppBeforeSetup
+    $log = Join-Path $work "old-updater-success.log"
+    $copied = Copy-SetupToUpdateFolder
+    Write-Host "Succeeding from $copied"
+    $upgrade = Start-Process -FilePath $copied -ArgumentList ($oldUpdaterArgs + @("/DIR=$install", "/LOG=$log")) -PassThru
+    Wait-Setup $upgrade "old-updater-success"
+    if ($upgrade.ExitCode -ne 0) {
+        throw "old-updater-success expected exit 0, got $($upgrade.ExitCode)."
+    }
+    $newExe = Join-Path $install "Shellmason.exe"
+    if (-not (Test-Path -LiteralPath $newExe)) { throw "Successful upgrade did not install Shellmason.exe." }
+    $window = Wait-MainWindow "Shellmason" $newExe
+    if ($window.MainWindowTitle -ne "Shellmason") { throw "old-updater-success title was '$($window.MainWindowTitle)'." }
+    $extra = @(Get-Process -Name "Shellmason" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $newExe -and $_.Id -ne $window.Id })
+    if ($extra.Count -gt 0) { throw "Successful silent upgrade opened more than one Shellmason.exe." }
+    Stop-Process -Id $window.Id -Force
+    Write-Host "Old updater success opened one Shellmason window without /RELAUNCH."
 }
 finally {
     Stop-App

@@ -2,13 +2,14 @@
 # Developed on personal time using personal equipment.
 # Not related to any employment.
 #
-# Lock the upgrade backup so only Administrators and SYSTEM can change it,
-# or refuse a backup that a user could have rewritten.
+# The upgrade backup lives under Program Files. Lock it to Administrators and
+# SYSTEM, or refuse a folder a user could have rewritten. A reparse point
+# anywhere on the path, or inside files\, is refused.
 
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("Lock", "Check")]
+    [ValidateSet("Lock", "Check", "Remove")]
     [string] $Mode,
 
     [Parameter(Mandatory = $true)]
@@ -18,6 +19,8 @@ param(
 $ErrorActionPreference = "Stop"
 $AdminSid = "S-1-5-32-544"
 $SystemSid = "S-1-5-18"
+$TrustedInstallerSid = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+$AllowedOwners = @($AdminSid, $SystemSid, $TrustedInstallerSid)
 
 function Test-ReparsePoint([string] $ItemPath) {
     if (-not (Test-Path -LiteralPath $ItemPath)) {
@@ -27,15 +30,27 @@ function Test-ReparsePoint([string] $ItemPath) {
     return [bool]($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
 }
 
-function Assert-NoReparse([string] $Root) {
-    if (Test-ReparsePoint $Root) {
-        throw "Reparse point: $Root"
+function Assert-NoReparseOnChain([string] $ItemPath) {
+    $current = [System.IO.Path]::GetFullPath($ItemPath)
+    while ($true) {
+        if ((Test-Path -LiteralPath $current) -and (Test-ReparsePoint $current)) {
+            throw "Reparse point: $current"
+        }
+        $parent = Split-Path -Parent $current
+        if ([string]::IsNullOrEmpty($parent) -or ($parent -eq $current)) {
+            break
+        }
+        $current = $parent
     }
+}
+
+function Assert-NoReparse([string] $Root) {
+    Assert-NoReparseOnChain $Root
     $marker = Join-Path $Root "BACKUP.COMPLETE"
     $files = Join-Path $Root "files"
     foreach ($candidate in @($marker, $files)) {
-        if ((Test-Path -LiteralPath $candidate) -and (Test-ReparsePoint $candidate)) {
-            throw "Reparse point: $candidate"
+        if (Test-Path -LiteralPath $candidate) {
+            Assert-NoReparseOnChain $candidate
         }
     }
     if (Test-Path -LiteralPath $files) {
@@ -47,15 +62,43 @@ function Assert-NoReparse([string] $Root) {
     }
 }
 
+function Get-OwnerSid([string] $ItemPath) {
+    $acl = Get-Acl -LiteralPath $ItemPath
+    $owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier])
+    if ($null -eq $owner) {
+        $account = $acl.GetOwner([System.Security.Principal.NTAccount])
+        $owner = $account.Translate([System.Security.Principal.SecurityIdentifier])
+    }
+    return $owner.Value
+}
+
+function Assert-AdminOwner([string] $ItemPath) {
+    if (-not (Test-Path -LiteralPath $ItemPath)) {
+        return
+    }
+    $sid = Get-OwnerSid $ItemPath
+    if ($AllowedOwners -notcontains $sid) {
+        throw "Owner of $ItemPath is $sid."
+    }
+}
+
+if ($Mode -eq "Remove") {
+    if (-not (Test-Path -LiteralPath $Path)) { exit 0 }
+    Assert-NoReparse $Path
+    Remove-Item -LiteralPath $Path -Recurse -Force
+    exit 0
+}
+
 if ($Mode -eq "Lock") {
     New-Item -ItemType Directory -Force -Path $Path | Out-Null
     Assert-NoReparse $Path
     & icacls.exe $Path /inheritance:r | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "icacls /inheritance:r failed: $LASTEXITCODE" }
-    # Drop common non-admin grants when they are present. A missing SID is not fatal.
-    & icacls.exe $Path /remove:g "*S-1-5-32-545" "*S-1-5-11" "*S-1-1-0" "*S-1-5-32-544" "*S-1-5-18" | Out-Null
+    & icacls.exe $Path /remove:g "*S-1-5-32-545" "*S-1-5-11" "*S-1-1-0" "*${AdminSid}" "*${SystemSid}" | Out-Null
     & icacls.exe $Path /grant:r "*${AdminSid}:(OI)(CI)F" "*${SystemSid}:(OI)(CI)F" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "icacls /grant failed: $LASTEXITCODE" }
+    & icacls.exe $Path /setowner "*${AdminSid}" /T /C | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "icacls /setowner failed: $LASTEXITCODE" }
     exit 0
 }
 
@@ -64,7 +107,6 @@ $acl = Get-Acl -LiteralPath $Path
 if (-not $acl.AreAccessRulesProtected) {
     throw "Backup folder still inherits access."
 }
-$allowed = @($AdminSid, $SystemSid)
 foreach ($rule in $acl.Access) {
     $sid = $rule.IdentityReference.Value
     if ($rule.IdentityReference -isnot [System.Security.Principal.SecurityIdentifier]) {
@@ -75,8 +117,16 @@ foreach ($rule in $acl.Access) {
             throw "Backup folder grants $($rule.IdentityReference.Value)."
         }
     }
-    if ($allowed -notcontains $sid) {
+    if (($sid -ne $AdminSid) -and ($sid -ne $SystemSid)) {
         throw "Backup folder grants $sid."
+    }
+}
+Assert-AdminOwner $Path
+Assert-AdminOwner (Join-Path $Path "files")
+Assert-AdminOwner (Join-Path $Path "BACKUP.COMPLETE")
+if (Test-Path -LiteralPath (Join-Path $Path "files")) {
+    Get-ChildItem -LiteralPath (Join-Path $Path "files") -Recurse -Force | ForEach-Object {
+        Assert-AdminOwner $_.FullName
     }
 }
 exit 0

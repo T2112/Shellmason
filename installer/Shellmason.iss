@@ -315,8 +315,8 @@ end;
 
 function BackupRoot: String;
 begin
-  { ProgramData, not the user's LocalAppData. The user can write LocalAppData. }
-  Result := ExpandConstant('{commonappdata}\Shellmason\upgrade-backup');
+  { A sibling of {app} under Program Files. A standard user cannot create it. }
+  Result := ExpandConstant('{autopf}\Shellmason.upgrade-backup');
 end;
 
 function BackupFiles: String;
@@ -449,13 +449,24 @@ end;
 
 procedure DiscardBackup;
 begin
+  { Remove refuses a reparse point instead of following it. }
   if DirExists(BackupRoot) then
-    DelTree(BackupRoot, True, True, True);
+    RunBackupGuard('Remove');
+end;
+
+procedure NoteLegacyProgramDataBackup;
+var
+  Legacy: String;
+begin
+  Legacy := ExpandConstant('{commonappdata}\Shellmason\upgrade-backup');
+  if DirExists(Legacy) then
+    Log('Ignoring an older upgrade backup in ProgramData. It is not restored.');
 end;
 
 function RecoverStaleBackup: Boolean;
 begin
   Result := True;
+  NoteLegacyProgramDataBackup;
   if not DirExists(BackupRoot) then
     exit;
   if not FileExists(BackupMarker) then
@@ -482,7 +493,7 @@ begin
     exit;
   if (not FileExists(AppDir + '\PsGuiBuilder.exe')) and (not FileExists(AppDir + '\Shellmason.exe')) then
     exit;
-  if not EnoughDiskForBackup(AppDir, ExpandConstant('{commonappdata}')) then
+  if not EnoughDiskForBackup(AppDir, ExpandConstant('{autopf}')) then
   begin
     Result := False;
     exit;
@@ -517,6 +528,13 @@ begin
   if not SaveStringToFile(BackupMarker, 'complete'#13#10, False) then
   begin
     Log('Could not mark the upgrade backup complete.');
+    DiscardBackup;
+    Result := False;
+    exit;
+  end;
+  if not RunBackupGuard('Lock') then
+  begin
+    Log('Could not give the upgrade backup to Administrators.');
     DiscardBackup;
     Result := False;
     exit;
@@ -642,12 +660,58 @@ begin
     end;
 end;
 
+function IsGuidN(const Value: String): Boolean;
+var
+  Index: Integer;
+  Ch: Char;
+begin
+  Result := Length(Value) = 32;
+  if not Result then
+    exit;
+  for Index := 1 to 32 do
+  begin
+    Ch := Value[Index];
+    if not (((Ch >= '0') and (Ch <= '9')) or ((Ch >= 'a') and (Ch <= 'f')) or ((Ch >= 'A') and (Ch <= 'F'))) then
+    begin
+      Result := False;
+      exit;
+    end;
+  end;
+end;
+
+function SameDir(const Left, Right: String): Boolean;
+begin
+  Result := (Left <> '') and (Right <> '') and
+    (CompareText(AddBackslash(Left), AddBackslash(Right)) = 0);
+end;
+
+function SetupCameFromUpdateDownload: Boolean;
+var
+  Folder, Name, Prefix, Parent: String;
+begin
+  { 0.3.0, 0.4.0, and 0.5.0 download to %TEMP%\Shellmason-update-<guid> and quit
+    before PrepareToInstall, so ClosedRunningApps stays false. The folder is the signal. }
+  Result := False;
+  Folder := ExtractFileDir(ExpandConstant('{srcexe}'));
+  Name := ExtractFileName(Folder);
+  Prefix := 'Shellmason-update-';
+  if CompareText(Copy(Name, 1, Length(Prefix)), Prefix) <> 0 then
+    exit;
+  if not IsGuidN(Copy(Name, Length(Prefix) + 1, 32)) then
+    exit;
+  if Length(Name) <> Length(Prefix) + 32 then
+    exit;
+  Parent := ExtractFileDir(Folder);
+  Result := SameDir(Parent, GetEnv('TEMP')) or SameDir(Parent, GetEnv('TMP')) or
+    (CompareText(ExtractFileName(Parent), 'Temp') = 0);
+end;
+
 function RelaunchRequested: Boolean;
 begin
-  { 0.5.1 and later pass /RELAUNCH. 0.3.0, 0.4.0, and 0.5.0 pass /CLOSEAPPLICATIONS
-    and never /RELAUNCH. Closing a program this run is that same request. }
+  { 0.5.1 and later pass /RELAUNCH. Older updaters pass /CLOSEAPPLICATIONS only,
+    and the program has already exited by the time this runs. }
   Result := CmdHas('/RELAUNCH') or
-    (WizardSilent and CmdHas('/CLOSEAPPLICATIONS') and ClosedRunningApps);
+    (WizardSilent and CmdHas('/CLOSEAPPLICATIONS') and SetupCameFromUpdateDownload);
 end;
 
 function CheckRunningApps: Integer;
@@ -684,9 +748,15 @@ begin
   // A finished install is opened from the Start menu.
   if InstallCompleted then
     exit;
-  // The in-app update quits before UAC, so the first list often sees nothing and
-  // ClosedRunningApps stays false. A silent stop still reopens that program, unless
-  // the same list now shows it is still running (that would be a second window).
+  // A half-restored tree is not started. The setup log already says why.
+  if RestoreFailed then
+  begin
+    Log('The previous program was not started because the installed files could not be restored.');
+    exit;
+  end;
+  // The in-app update quits before UAC, so the first list often sees nothing.
+  // A silent stop still reopens that program, unless the same list now shows it
+  // is still running (that would be a second window).
   // A wizard reopens only after this run closed one.
   if WizardSilent then
   begin
