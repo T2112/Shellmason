@@ -332,7 +332,7 @@ end;
 
 function BackupRoot: String;
 begin
-  { A sibling of {app} under Program Files. A standard user cannot create it. }
+  // A sibling of the install folder under Program Files. A standard user cannot create it.
   Result := ExpandConstant('{autopf}\Shellmason.upgrade-backup');
 end;
 
