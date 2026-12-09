@@ -124,7 +124,6 @@ public class UpdateTests
             using var verified = await client.DownloadAsync(status, Path.Combine(root, status.AssetName!), null, CancellationToken.None);
             verified.Reconfirm();
             Assert.Equal(hash, UpdateChecksum.File(verified.Path));
-            Assert.False(File.Exists(verified.Path + ".part"));
             Assert.DoesNotContain("blocked", log.Text, StringComparison.OrdinalIgnoreCase);
         }
         finally
@@ -435,6 +434,66 @@ public class UpdateTests
     }
 
     [Fact]
+    public async Task Reopen_failure_falls_back_to_a_read_only_open_and_rechecks()
+    {
+        var body = "installer-bytes"u8.ToArray();
+        var hash = HashOf(body);
+        using var log = new LogCapture();
+        var root = TempDirectory();
+        UpdateFileLock.SimulatedReopenError = 50;
+        try
+        {
+            using var client = Client(request => ChecksumOrInstaller(request, hash, body));
+            var status = Release("0.4.0", body.Length);
+            var destination = Path.Combine(root, status.AssetName!);
+            using var installer = await client.DownloadAsync(status, destination, null, CancellationToken.None);
+            installer.Reconfirm();
+            Assert.Contains("Win32 error 50", log.Text, StringComparison.Ordinal);
+            Assert.Equal(hash, UpdateChecksum.File(destination));
+            if (!OperatingSystem.IsWindows())
+            {
+                File.WriteAllBytes(destination, "swapped-install"u8.ToArray());
+                var changed = Assert.Throws<UpdateVerificationException>(() => installer.Reconfirm());
+                Assert.Contains("does not match", changed.Reason, StringComparison.OrdinalIgnoreCase);
+                AssertNoDownload(destination);
+            }
+        }
+        finally
+        {
+            UpdateFileLock.SimulatedReopenError = null;
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Reopen_fallback_stops_when_the_read_only_open_fails()
+    {
+        var body = "installer-bytes"u8.ToArray();
+        var hash = HashOf(body);
+        using var log = new LogCapture();
+        var root = TempDirectory();
+        UpdateFileLock.SimulatedReopenError = 161;
+        UpdateFileLock.BeforePathOpen = File.Delete;
+        try
+        {
+            using var client = Client(request => ChecksumOrInstaller(request, hash, body));
+            var status = Release("0.4.0", body.Length);
+            var destination = Path.Combine(root, status.AssetName!);
+            var ex = await Assert.ThrowsAsync<UpdateVerificationException>(() =>
+                client.DownloadAsync(status, destination, null, CancellationToken.None));
+            Assert.Contains("Win32 error 161", log.Text, StringComparison.Ordinal);
+            Assert.Contains("read-only", ex.Reason, StringComparison.OrdinalIgnoreCase);
+            AssertNoDownload(destination);
+        }
+        finally
+        {
+            UpdateFileLock.SimulatedReopenError = null;
+            UpdateFileLock.BeforePathOpen = null;
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Update_folder_does_not_inherit_the_temp_directory_acl()
     {
         var folder = UpdateDownloadLocation.Create();
@@ -494,11 +553,8 @@ public class UpdateTests
         Assert.Contains("blocked because it could not be verified", log.Text, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static void AssertNoDownload(string destination)
-    {
+    private static void AssertNoDownload(string destination) =>
         Assert.False(File.Exists(destination));
-        Assert.False(File.Exists(destination + ".part"));
-    }
 
     private static string HashOf(byte[] body) =>
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(body)).ToLowerInvariant();

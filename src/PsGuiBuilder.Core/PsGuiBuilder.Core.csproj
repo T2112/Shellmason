@@ -13,7 +13,4 @@
   <ItemGroup>
     <InternalsVisibleTo Include="PsGuiBuilder.Tests" />
   </ItemGroup>
-  <ItemGroup>
-    <PackageReference Include="System.IO.FileSystem.AccessControl" Version="5.0.0" />
-  </ItemGroup>
 </Project>

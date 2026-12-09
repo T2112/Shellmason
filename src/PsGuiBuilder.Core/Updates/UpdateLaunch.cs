@@ -109,19 +109,52 @@ internal static class UpdateFileLock
     private const uint FileShareWrite = 0x00000002;
     private const uint FileAttributeNormal = 0x00000080;
 
+    // Tests set this to exercise the path fallback without a non-local temp directory.
+    internal static int? SimulatedReopenError { get; set; }
+
+    internal static Action<string>? BeforePathOpen { get; set; }
+
     public static FileStream HoldForLaunch(FileStream writer)
     {
         if (writer is null)
             throw new ArgumentNullException(nameof(writer));
 
-        if (!OperatingSystem.IsWindows())
+        var path = writer.Name;
+        if (OperatingSystem.IsWindows() && SimulatedReopenError is null)
         {
-            var path = writer.Name;
-            writer.Dispose();
-            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            try
+            {
+                return ReopenReadOnly(writer);
+            }
+            catch (ReopenFailedException ex)
+            {
+                LogReopenFailure(ex.Error);
+                writer.Dispose();
+                return OpenPathReadOnly(path);
+            }
         }
 
-        return ReopenReadOnly(writer);
+        if (SimulatedReopenError is int simulated)
+            LogReopenFailure(simulated);
+
+        writer.Dispose();
+        return OpenPathReadOnly(path);
+    }
+
+    private static void LogReopenFailure(int error) =>
+        UpdateLog.Write("ReOpenFile failed with Win32 error " + error + ". Opening the installer by path read-only instead.");
+
+    private static FileStream OpenPathReadOnly(string path)
+    {
+        BeforePathOpen?.Invoke(path);
+        try
+        {
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw UpdateLog.Block("Could not open the installer read-only after verification. " + ex.Message, ex);
+        }
     }
 
     private static FileStream ReopenReadOnly(FileStream writer)
@@ -169,7 +202,14 @@ internal static class UpdateFileLock
             handle.Dispose();
         }
 
-        throw UpdateLog.Block("Could not keep the installer open after verification (Windows error " + error + ").");
+        throw new ReopenFailedException(error);
+    }
+
+    private sealed class ReopenFailedException : Exception
+    {
+        public ReopenFailedException(int error) => Error = error;
+
+        public int Error { get; }
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]
