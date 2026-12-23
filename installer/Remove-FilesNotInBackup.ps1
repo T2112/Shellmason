@@ -53,15 +53,19 @@ $appRoot = (Get-Full $AppDir).TrimEnd('\')
 $backupRoot = (Get-Full $BackupFiles).TrimEnd('\')
 if (-not (Test-UnderRoot $appRoot $appRoot)) { throw "Install folder path is not usable: $AppDir" }
 
-$shipped = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+# A hashtable is reliable on Windows PowerShell 5.1. HashSet.Contains can miss a match there.
+$shipped = @{}
 foreach ($line in [System.IO.File]::ReadAllLines($ManifestPath)) {
-    if ($line -match '^[0-9a-fA-F]{64}  (.+)$') {
-        [void] $shipped.Add(($Matches[1] -replace '/', '\'))
-    }
+    $trimmed = $line.Trim()
+    if ($trimmed.Length -lt 67) { continue }
+    if ($trimmed.Substring(64, 2) -ne '  ') { continue }
+    $name = ($trimmed.Substring(66).Trim() -replace '/', '\')
+    if ($name.Length -gt 0) { $shipped[$name.ToLowerInvariant()] = $true }
 }
 # Setup copies the manifest into {app}. The manifest does not list itself.
-[void] $shipped.Add('InstallManifest.txt')
+$shipped['installmanifest.txt'] = $true
 if ($shipped.Count -lt 2) { throw "Install manifest has no files: $ManifestPath" }
+Write-Output "Manifest lists $($shipped.Count) files."
 
 $removed = 0
 $pending = New-Object System.Collections.Generic.Stack[string]
@@ -93,7 +97,7 @@ while ($pending.Count -gt 0) {
         }
 
         $rel = $full.Substring($appRoot.Length).TrimStart('\')
-        if (-not $shipped.Contains($rel)) {
+        if (-not $shipped.ContainsKey($rel.ToLowerInvariant())) {
             continue
         }
         $kept = Join-Path $backupRoot $rel

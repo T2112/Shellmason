@@ -394,8 +394,16 @@ function Invoke-StaleBackupRecovery {
     if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force }
     $files = Join-Path $backup "files"
     New-Item -ItemType Directory -Force -Path $files | Out-Null
-    & robocopy.exe $install $files /E /COPY:DAT /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
-    if ($LASTEXITCODE -ge 8) { throw "stale-backup could not copy the baseline into the leftover backup." }
+    $nativeErrors = $PSNativeCommandUseErrorActionPreference
+    $PSNativeCommandUseErrorActionPreference = $false
+    try {
+        & robocopy.exe $install $files /E /COPY:DAT /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+        $copyCode = $LASTEXITCODE
+    }
+    finally {
+        $PSNativeCommandUseErrorActionPreference = $nativeErrors
+    }
+    if ($copyCode -ge 8) { throw "stale-backup could not copy the baseline into the leftover backup. robocopy exited $copyCode." }
     Set-Content -LiteralPath (Join-Path $backup "BACKUP.COMPLETE") -Value $baselineVersion -Encoding ascii
     $guard = Join-Path $PSScriptRoot "Protect-UpgradeBackup.ps1"
     & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $guard -Mode Lock -Path $backup
