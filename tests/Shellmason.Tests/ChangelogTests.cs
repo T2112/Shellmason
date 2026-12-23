@@ -33,6 +33,9 @@ public class ChangelogTests
         Assert.Contains("A byte-order mark on that path is ignored.", release, StringComparison.Ordinal);
         Assert.Contains("does not show a window", release, StringComparison.Ordinal);
         Assert.Contains("%APPDATA%\\Shellmason\\logs\\setup-<timestamp>-<id>.log", release, StringComparison.Ordinal);
+        Assert.Contains("%TEMP%\\Shellmason-logs\\setup-<timestamp>-<id>.log", release, StringComparison.Ordinal);
+        Assert.Contains("A file you added under the install folder is left in place.", release, StringComparison.Ordinal);
+        Assert.Contains("The backup is deleted only after the cleanup succeeds.", release, StringComparison.Ordinal);
         Assert.Contains("or if Everyone can", release, StringComparison.Ordinal);
         Assert.Contains("names the setup log", release, StringComparison.Ordinal);
         Assert.Contains("--no-update-check", release, StringComparison.Ordinal);

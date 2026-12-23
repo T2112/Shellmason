@@ -120,6 +120,7 @@ var
   SetupLogReady: Boolean;
   VerificationFailed: Boolean;
   ManifestCheckFailed: Boolean;
+  CleanupFailed: Boolean;
 
 function PowershellExe: String;
 begin
@@ -196,6 +197,8 @@ begin
   begin
     if ManifestCheckFailed then
       Result := 'Shellmason could not run the install check. Reinstall Shellmason from the setup file by hand. Setup did not change the installed files.'
+    else if CleanupFailed then
+      Result := 'The previous program files were put back, but setup could not remove every file from the failed install. The backup is still at ' + BackupRoot + '. Setup stopped so the installed files are left as they are.'
     else
       Result := 'Could not restore the program files from the previous upgrade. Setup stopped so the installed files are left as they are.';
     exit;
@@ -344,11 +347,24 @@ var
   Found: TFindRec;
   Path: String;
 begin
+  { Do not list or delete through a junction. FindFirst on the folder itself
+    reports the reparse point before any child is visited. }
+  if FindFirst(Dir, Found) then
+  begin
+    if (Found.Attributes and 1024) <> 0 then
+    begin
+      FindClose(Found);
+      Log('Left a reparse point in place: ' + Dir);
+      exit;
+    end;
+    FindClose(Found);
+  end;
   if FindFirst(Dir + '\' + Mask, Found) then
   begin
     try
       repeat
-        if (Found.Name <> '.') and (Found.Name <> '..') and (not KeepListHas(Found.Name)) then
+        if (Found.Name <> '.') and (Found.Name <> '..') and
+          ((Found.Attributes and 1024) = 0) and (not KeepListHas(Found.Name)) then
         begin
           Path := Dir + '\' + Found.Name;
           if DeleteFile(Path) then
@@ -544,10 +560,17 @@ begin
     WriteSetupLog('Could not extract the restored-file cleanup.');
     exit;
   end;
+  try
+    ExtractTemporaryFile('InstallManifest.txt');
+  except
+    WriteSetupLog('Could not extract the install manifest for the restored-file cleanup.');
+    exit;
+  end;
   Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' +
     QuoteArg(ExpandConstant('{tmp}\Remove-FilesNotInBackup.ps1')) +
     ' -AppDir ' + QuoteArg(ExpandConstant('{app}')) +
-    ' -BackupFiles ' + QuoteArg(BackupFiles);
+    ' -BackupFiles ' + QuoteArg(BackupFiles) +
+    ' -ManifestPath ' + QuoteArg(ExpandConstant('{tmp}\InstallManifest.txt'));
   if not Exec(PowershellExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code) then
   begin
     WriteSetupLog('Could not start the restored-file cleanup.');
@@ -558,7 +581,7 @@ begin
     WriteSetupLog('The restored-file cleanup exited with code ' + IntToStr(Code) + '.');
     exit;
   end;
-  WriteSetupLog('Removed files the restored version did not ship.');
+  WriteSetupLog('Removed files from the failed install that the restored version did not ship.');
   Result := True;
 end;
 
@@ -725,7 +748,16 @@ begin
   Log('A previous upgrade stopped after backing up the program. Restoring that backup before this run continues.');
   Result := RestoreBackup;
   if Result then
-    DiscardBackup
+  begin
+    if not RemoveFilesNotInBackup then
+    begin
+      CleanupFailed := True;
+      WriteSetupLog('The restored-file cleanup failed. The backup was left at ' + BackupRoot + '.');
+      Result := False;
+    end
+    else
+      DiscardBackup;
+  end
   else
     Log('Could not restore the upgrade backup from a previous run.');
 end;
@@ -978,10 +1010,8 @@ begin
       Text := Copy(Text, 4, MaxInt);
     OriginalUserAppDataPath := WithoutBom(String(Text));
   end;
-  if OriginalUserAppDataPath = '' then
-    OriginalUserAppDataPath := GetEnv('APPDATA');
-  if OriginalUserAppDataPath = '' then
-    OriginalUserAppDataPath := ExpandConstant('{userappdata}');
+  { An elevated setup's own APPDATA can be the administrator's folder.
+    If the original user's AppData cannot be read, leave this empty and use Temp. }
   Result := OriginalUserAppDataPath;
 end;
 
@@ -1001,8 +1031,10 @@ begin
   if SetupLogReady then
     exit;
   Stamp := GetDateTimeString('yyyymmdd-hhnnss', '-', '-');
-  Folder := AddBackslash(OriginalUserAppData) + 'Shellmason\logs';
-  if ForceDirectories(Folder) then
+  Folder := '';
+  if OriginalUserAppData <> '' then
+    Folder := AddBackslash(OriginalUserAppData) + 'Shellmason\logs';
+  if (Folder <> '') and ForceDirectories(Folder) then
   begin
     SetupLogPath := Folder + '\setup-' + Stamp + '-' +
       ExtractFileName(RemoveBackslash(ExpandConstant('{tmp}'))) + '.log';
@@ -1016,7 +1048,8 @@ begin
   Fallback := AddBackslash(OriginalUserTemp) + 'Shellmason-logs';
   if ForceDirectories(Fallback) then
   begin
-    SetupLogPath := Fallback + '\setup-' + Stamp + '.log';
+    SetupLogPath := Fallback + '\setup-' + Stamp + '-' +
+      ExtractFileName(RemoveBackslash(ExpandConstant('{tmp}'))) + '.log';
     if SaveStringToFile(SetupLogPath, 'Shellmason setup log' + #13#10, False) then
     begin
       SetupLogReady := True;
@@ -1310,14 +1343,18 @@ begin
       if RestoreBackup then
       begin
         if not RemoveFilesNotInBackup then
-          WriteSetupLog('Could not remove every file the restored version did not ship.');
+        begin
+          CleanupFailed := True;
+          WriteSetupLog('The restored-file cleanup failed. The backup was left at ' + BackupRoot + '.');
+        end;
         if VerificationFailed then
         begin
           WriteSetupLog('The new files did not match the manifest, so the previous program was put back. The installed files are left as that previous version.');
           RepairRestoredShortcuts;
           RestoreDisplayVersion;
         end;
-        DiscardBackup;
+        if not CleanupFailed then
+          DiscardBackup;
       end
       else
         RestoreFailed := True;
@@ -1336,7 +1373,9 @@ begin
       LaunchAfterSilentSuccess;
     exit;
   end;
-  if VerificationFailed and (not RestoreFailed) then
+  if CleanupFailed and (not RestoreFailed) then
+    ShowNotice('The previous program files were put back, but setup could not remove every file from the failed install. The backup is still at ' + BackupRoot + '.')
+  else if VerificationFailed and (not RestoreFailed) then
     ShowNotice('The new files did not match the manifest, so the previous program was put back. The installed files are left as that previous version.');
   RelaunchExistingApp;
 end;

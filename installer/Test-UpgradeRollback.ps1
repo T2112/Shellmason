@@ -73,6 +73,22 @@ function Install-Baseline {
     if (-not (Test-Path -LiteralPath $exe)) { throw "$baselineVersion did not install Shellmason.exe." }
 }
 
+function Get-InstallFiles {
+    $files = New-Object System.Collections.Generic.List[string]
+    $pending = New-Object System.Collections.Generic.Stack[string]
+    $pending.Push($install)
+    while ($pending.Count -gt 0) {
+        $dir = $pending.Pop()
+        foreach ($entry in [System.IO.Directory]::EnumerateFileSystemEntries($dir)) {
+            $attrs = [System.IO.File]::GetAttributes($entry)
+            if ($attrs -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+            if ($attrs -band [System.IO.FileAttributes]::Directory) { $pending.Push($entry) }
+            else { $files.Add($entry) }
+        }
+    }
+    return $files
+}
+
 function RelativePath([string] $base, [string] $full) {
     $prefix = $base.TrimEnd('\') + '\'
     if ($full.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -109,9 +125,20 @@ function Assert-Restored($Before) {
         $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
         if ($hash -ne $Before[$rel]) { $missing.Add("$rel hash changed") }
     }
-    Get-ChildItem -LiteralPath $install -Recurse -File | ForEach-Object {
-        $rel = RelativePath $install $_.FullName
-        if (-not $Before.ContainsKey($rel)) { $missing.Add("$rel was not in the restored version") }
+    $pending = New-Object System.Collections.Generic.Stack[string]
+    $pending.Push($install)
+    while ($pending.Count -gt 0) {
+        $dir = $pending.Pop()
+        foreach ($entry in [System.IO.Directory]::EnumerateFileSystemEntries($dir)) {
+            $attrs = [System.IO.File]::GetAttributes($entry)
+            if ($attrs -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+            if ($attrs -band [System.IO.FileAttributes]::Directory) {
+                $pending.Push($entry)
+                continue
+            }
+            $rel = RelativePath $install $entry
+            if (-not $Before.ContainsKey($rel)) { $missing.Add("$rel was not in the restored version") }
+        }
     }
     if ($missing.Count -gt 0) {
         throw "The previous install was not restored:`n$($missing -join "`n")"
@@ -155,13 +182,14 @@ function Assert-SetupLog([string] $Label, [string] $InnoLog) {
 
 function Select-FileToLock {
     $publish = Join-Path $root "artifacts\publish"
-    $shared = @(Get-ChildItem -LiteralPath $install -Recurse -File | Where-Object {
-        $rel = RelativePath $install $_.FullName
+    $shared = @(Get-InstallFiles | Where-Object {
+        $rel = RelativePath $install $_
         Test-Path -LiteralPath (Join-Path $publish $rel)
     })
     if ($shared.Count -eq 0) { throw "No file from $baselineVersion is also in the new publish folder." }
     # A locked coreclr.dll did not stop the copy. The last shared file does.
-    return $shared | Sort-Object Name | Select-Object -Last 1
+    $picked = $shared | Sort-Object { [IO.Path]::GetFileName($_) } | Select-Object -Last 1
+    return [pscustomobject]@{ Name = [IO.Path]::GetFileName($picked); FullName = $picked }
 }
 
 function Start-FileLock([string] $Path) {
@@ -184,12 +212,80 @@ else {
     Invoke-WebRequest -Uri "https://github.com/T2112/Shellmason/releases/download/v$baselineVersion/Shellmason-Setup-$baselineVersion.exe" -OutFile $baselineSetup
 }
 
+function Add-JunctionAndUserFile([string] $Label) {
+    $outside = Join-Path $work "$Label-outside"
+    if (Test-Path -LiteralPath $outside) { Remove-Item -LiteralPath $outside -Recurse -Force }
+    New-Item -ItemType Directory -Path $outside | Out-Null
+    $sentinel = Join-Path $outside "mscordaccore_junction_sentinel.dll"
+    Set-Content -LiteralPath $sentinel -Value "sentinel-$Label" -Encoding ascii
+    $junction = Join-Path $install "outside-link"
+    if (Test-Path -LiteralPath $junction) { cmd.exe /c "rmdir `"$junction`"" | Out-Null }
+    cmd.exe /c "mklink /J `"$junction`" `"$outside`"" | Out-Null
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $junction)) {
+        throw "$Label could not create a junction at $junction."
+    }
+    $userFile = Join-Path $install "user-added-keep.txt"
+    Set-Content -LiteralPath $userFile -Value "keep-$Label" -Encoding ascii
+    return [pscustomobject]@{ Sentinel = $sentinel; UserFile = $userFile; Junction = $junction }
+}
+
+function Assert-JunctionAndUserFile($Planted, [string] $Label) {
+    if (-not (Test-Path -LiteralPath $Planted.Sentinel)) {
+        throw "$Label deleted the sentinel outside the install folder."
+    }
+    $text = (Get-Content -LiteralPath $Planted.Sentinel -Raw).Trim()
+    if ($text -ne "sentinel-$Label") { throw "$Label changed the sentinel outside the install folder." }
+    if (-not (Test-Path -LiteralPath $Planted.UserFile)) {
+        throw "$Label deleted the user-added file."
+    }
+    $userText = (Get-Content -LiteralPath $Planted.UserFile -Raw).Trim()
+    if ($userText -ne "keep-$Label") { throw "$Label changed the user-added file." }
+    Write-Host "$Label kept the user file and the junction sentinel."
+}
+
+function Invoke-CleanupJunctionCase {
+    $rootCase = Join-Path $work "cleanup-junction"
+    if (Test-Path -LiteralPath $rootCase) { Remove-Item -LiteralPath $rootCase -Recurse -Force }
+    $app = Join-Path $rootCase "app"
+    $backup = Join-Path $rootCase "backup"
+    $outside = Join-Path $rootCase "outside"
+    New-Item -ItemType Directory -Path $app, $backup, $outside | Out-Null
+    $sentinel = Join-Path $outside "mscordaccore_junction_sentinel.dll"
+    Set-Content -LiteralPath $sentinel -Value "sentinel-direct" -Encoding ascii
+    $junction = Join-Path $app "outside-link"
+    cmd.exe /c "mklink /J `"$junction`" `"$outside`"" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "cleanup-junction could not create the junction." }
+    Set-Content -LiteralPath (Join-Path $app "user-added-keep.txt") -Value "keep-direct" -Encoding ascii
+    Set-Content -LiteralPath (Join-Path $app "Shellmason.dll") -Value "failed-install" -Encoding ascii
+    Set-Content -LiteralPath (Join-Path $backup "Shellmason.exe") -Value "restored" -Encoding ascii
+    $manifest = Join-Path $rootCase "InstallManifest.txt"
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllLines($manifest, @(
+        ("0" * 64) + "  Shellmason.exe",
+        ("1" * 64) + "  Shellmason.dll"
+    ), $utf8)
+    $script = Join-Path $PSScriptRoot "Remove-FilesNotInBackup.ps1"
+    & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $script -AppDir $app -BackupFiles $backup -ManifestPath $manifest
+    if ($LASTEXITCODE -ne 0) { throw "cleanup-junction script exited $LASTEXITCODE." }
+    if (Test-Path -LiteralPath (Join-Path $app "Shellmason.dll")) {
+        throw "cleanup-junction left a failed-install file that is not in the backup."
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $app "user-added-keep.txt"))) {
+        throw "cleanup-junction deleted the user-added file."
+    }
+    if (-not (Test-Path -LiteralPath $sentinel)) {
+        throw "cleanup-junction deleted the sentinel through the junction."
+    }
+    Write-Host "cleanup-junction kept the user file and the sentinel, and removed the failed-install file."
+}
+
 function Invoke-FailedUpgrade([string] $Label, [string[]] $SetupArgs, [string] $ExpectExe) {
     Install-Baseline
+    $planted = Add-JunctionAndUserFile $Label
     $exe = Join-Path $install "Shellmason.exe"
     $before = @{}
-    Get-ChildItem -LiteralPath $install -Recurse -File | ForEach-Object {
-        $before[(RelativePath $install $_.FullName)] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+    Get-InstallFiles | ForEach-Object {
+        $before[(RelativePath $install $_)] = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash
     }
     $late = Select-FileToLock
     Write-Host "$Label locking $($late.Name)"
@@ -211,6 +307,7 @@ function Invoke-FailedUpgrade([string] $Label, [string[]] $SetupArgs, [string] $
             throw "$Label log did not record the restore."
         }
         Assert-Restored $before
+        Assert-JunctionAndUserFile $planted $Label
         Assert-BackupGone $Label
         $null = Assert-SetupLog $Label $log
         $window = Wait-MainWindow ([IO.Path]::GetFileNameWithoutExtension($ExpectExe)) (Join-Path $install $ExpectExe)
@@ -257,11 +354,12 @@ function Invoke-OneBadUpgrade([string] $Label, [string] $BadSetup, [string[]] $I
         Remove-Item -LiteralPath $staleBackup -Recurse -Force
     }
     Install-Baseline -ExtraArgs $InstallArgs
+    $planted = Add-JunctionAndUserFile $Label
     Stop-AppBeforeSetup
     $exe = Join-Path $install "Shellmason.exe"
     $before = @{}
-    Get-ChildItem -LiteralPath $install -Recurse -File | ForEach-Object {
-        $before[(RelativePath $install $_.FullName)] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+    Get-InstallFiles | ForEach-Object {
+        $before[(RelativePath $install $_)] = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash
     }
     $tempRoot = [System.IO.Path]::GetTempPath()
     $tempBefore = @(Get-ChildItem -LiteralPath $tempRoot -Directory -Filter "is-*.tmp" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
@@ -290,11 +388,18 @@ function Invoke-OneBadUpgrade([string] $Label, [string] $BadSetup, [string[]] $I
     }
     Assert-BackupGone $Label
     Assert-Restored $before
+    Assert-JunctionAndUserFile $planted $Label
     $unins = Join-Path $install "unins000.exe"
-    if (-not $before.ContainsKey("unins000.dat") -or -not $before.ContainsKey("unins000.exe")) {
-        throw "$baselineVersion did not have unins000.dat and unins000.exe to compare."
+    foreach ($name in @("unins000.dat", "unins000.exe")) {
+        if (-not $before.ContainsKey($name)) {
+            throw "$baselineVersion did not have $name to compare."
+        }
+        $hash = (Get-FileHash -LiteralPath (Join-Path $install $name) -Algorithm SHA256).Hash
+        if ($hash -ne $before[$name]) {
+            throw "$Label $name hash does not match the $baselineVersion copy."
+        }
     }
-    Write-Host "$Label unins000.dat and unins000.exe match the $baselineVersion copies."
+    Write-Host "$Label unins000.dat and unins000.exe hashes match the $baselineVersion copies."
     $shell = New-Object -ComObject WScript.Shell
     $lnk = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Shellmason\Shellmason.lnk"
     if (-not (Test-Path -LiteralPath $lnk)) { throw "$Label Start menu shortcut is missing." }
@@ -433,6 +538,7 @@ $oldUpdaterArgs = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/
 
 try {
     if ($Case -ne "Mismatch") {
+    Invoke-CleanupJunctionCase
     Invoke-FailedUpgrade "relaunch-flag" @(
         "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CLOSEAPPLICATIONS", "/RELAUNCH"
     ) "Shellmason.exe"
@@ -456,8 +562,8 @@ try {
     Install-Baseline
     Stop-AppBeforeSetup
     $before = @{}
-    Get-ChildItem -LiteralPath $install -Recurse -File | ForEach-Object {
-        $before[(RelativePath $install $_.FullName)] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+    Get-InstallFiles | ForEach-Object {
+        $before[(RelativePath $install $_)] = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash
     }
     $late = Select-FileToLock
     $locker = Start-FileLock $late.FullName
@@ -491,6 +597,7 @@ try {
 
     # Successful silent install from that same download folder, app already gone.
     Install-Baseline
+    $upgradePlanted = Add-JunctionAndUserFile "old-updater-success"
     $staleRuntime = Join-Path $install "mscordaccore_stale_upgrade_test.dll"
     Set-Content -LiteralPath $staleRuntime -Value "stale" -Encoding ascii
     $staleHost = Join-Path $install "elevated-host\mscordaccore_stale_host_test.dll"
@@ -514,6 +621,10 @@ try {
     }
     if (Test-Path -LiteralPath $staleRuntime) { throw "Successful upgrade left $staleRuntime." }
     if (Test-Path -LiteralPath $staleHost) { throw "Successful upgrade left $staleHost." }
+    if (-not (Test-Path -LiteralPath $upgradePlanted.Sentinel)) {
+        throw "Successful upgrade deleted the sentinel outside the install folder."
+    }
+    Write-Host "old-updater-success kept the junction sentinel."
     Assert-BackupGone "old-updater-success"
     $window = Wait-MainWindow "Shellmason" $newExe
     if ($window.MainWindowTitle -ne "Shellmason") { throw "old-updater-success title was '$($window.MainWindowTitle)'." }
@@ -527,8 +638,8 @@ try {
     Install-Baseline
     $exe = Join-Path $install "Shellmason.exe"
     $before = @{}
-    Get-ChildItem -LiteralPath $install -Recurse -File | ForEach-Object {
-        $before[(RelativePath $install $_.FullName)] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+    Get-InstallFiles | ForEach-Object {
+        $before[(RelativePath $install $_)] = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash
     }
     $runtimeNames = @("coreclr.dll", "hostfxr.dll", "System.Private.CoreLib.dll")
     $lockers = @()

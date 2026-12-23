@@ -55,6 +55,8 @@ public class RepositoryPresentationTests
         Assert.Contains("Point `SHELLMASON_SHELL` at a PowerShell 7 executable", readme, StringComparison.Ordinal);
         Assert.Contains("--no-update-check", readme, StringComparison.Ordinal);
         Assert.Contains("%APPDATA%\\Shellmason\\logs\\setup-<timestamp>-<id>.log", readme, StringComparison.Ordinal);
+        Assert.Contains("%TEMP%\\Shellmason-logs\\setup-<timestamp>-<id>.log", readme, StringComparison.Ordinal);
+        Assert.DoesNotContain("Setup always writes", readme, StringComparison.Ordinal);
         Assert.Contains("When `SHELLMASON_SHELL` is not set, `PSGUIBUILDER_SHELL` is still read.", readme, StringComparison.Ordinal);
     }
 
@@ -220,6 +222,13 @@ public class RepositoryPresentationTests
         Assert.Contains("Shellmason\\logs", setup, StringComparison.Ordinal);
         Assert.Contains("--no-update-check", setup, StringComparison.Ordinal);
         Assert.Contains("Remove-FilesNotInBackup.ps1", setup, StringComparison.Ordinal);
+        Assert.Contains("The backup was left at ", setup, StringComparison.Ordinal);
+        Assert.Contains("-ManifestPath ", setup, StringComparison.Ordinal);
+        var cleanup = Read("installer/Remove-FilesNotInBackup.ps1");
+        Assert.Contains("EnumerateFileSystemEntries", cleanup, StringComparison.Ordinal);
+        Assert.Contains("ReparsePoint", cleanup, StringComparison.Ordinal);
+        Assert.DoesNotContain("Get-ChildItem", cleanup, StringComparison.Ordinal);
+        Assert.Contains("Test-UnderRoot", cleanup, StringComparison.Ordinal);
         Assert.Contains("ExecAsOriginalUser(PowershellExe,", setup, StringComparison.Ordinal);
         Assert.DoesNotContain("System.Windows.Forms.MessageBox", setup, StringComparison.Ordinal);
         Assert.DoesNotContain("function BackupIsOlderThanInstalled", setup, StringComparison.Ordinal);
