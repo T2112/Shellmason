@@ -23,12 +23,13 @@ function Get-Full([string] $Path) {
 }
 
 function Test-UnderRoot([string] $Root, [string] $Candidate) {
-    $rootFull = (Get-Full $Root).TrimEnd('\')
+    $sep = [string][System.IO.Path]::DirectorySeparatorChar
+    $rootFull = (Get-Full $Root).TrimEnd('\', '/')
     $candFull = Get-Full $Candidate
     if ($candFull.Equals($rootFull, [System.StringComparison]::OrdinalIgnoreCase)) {
         return $true
     }
-    $prefix = $rootFull + '\'
+    $prefix = $rootFull + $sep
     return $candFull.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)
 }
 
@@ -55,12 +56,19 @@ if (-not (Test-UnderRoot $appRoot $appRoot)) { throw "Install folder path is not
 
 # A hashtable is reliable on Windows PowerShell 5.1. HashSet.Contains can miss a match there.
 $shipped = @{}
-foreach ($line in [System.IO.File]::ReadAllLines($ManifestPath)) {
+$manifestText = [System.IO.File]::ReadAllText($ManifestPath)
+foreach ($line in ($manifestText -split '\r\n|\n|\r')) {
     $trimmed = $line.Trim()
     if ($trimmed.Length -lt 67) { continue }
-    if ($trimmed.Substring(64, 2) -ne '  ') { continue }
+    if ($trimmed.Substring(64, 2) -ne '  ') {
+        Write-Output "Skipped a manifest line that is not hash plus path: $trimmed"
+        continue
+    }
     $name = ($trimmed.Substring(66).Trim() -replace '/', '\')
-    if ($name.Length -gt 0) { $shipped[$name.ToLowerInvariant()] = $true }
+    if ($name.Length -gt 0) {
+        $shipped[$name.ToLowerInvariant()] = $true
+        Write-Output "Manifest file: $name"
+    }
 }
 # Setup copies the manifest into {app}. The manifest does not list itself.
 $shipped['installmanifest.txt'] = $true
@@ -96,7 +104,7 @@ while ($pending.Count -gt 0) {
             continue
         }
 
-        $rel = $full.Substring($appRoot.Length).TrimStart('\')
+        $rel = $full.Substring($appRoot.Length).TrimStart('\', '/')
         if (-not $shipped.ContainsKey($rel.ToLowerInvariant())) {
             continue
         }

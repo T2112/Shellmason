@@ -260,10 +260,8 @@ function Invoke-CleanupJunctionCase {
     Set-Content -LiteralPath (Join-Path $backup "Shellmason.exe") -Value "restored" -Encoding ascii
     $manifest = Join-Path $rootCase "InstallManifest.txt"
     $utf8 = New-Object System.Text.UTF8Encoding $false
-    [System.IO.File]::WriteAllLines($manifest, @(
-        ("0" * 64) + "  Shellmason.exe",
-        ("1" * 64) + "  Shellmason.dll"
-    ), $utf8)
+    $manifestText = ("0" * 64) + "  Shellmason.exe`r`n" + ("1" * 64) + "  Shellmason.dll`r`n"
+    [System.IO.File]::WriteAllText($manifest, $manifestText, $utf8)
     $script = Join-Path $PSScriptRoot "Remove-FilesNotInBackup.ps1"
     & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $script -AppDir $app -BackupFiles $backup -ManifestPath $manifest
     if ($LASTEXITCODE -ne 0) { throw "cleanup-junction script exited $LASTEXITCODE." }
