@@ -327,11 +327,12 @@ function New-BadManifestSetup {
         $publishIss = ((Resolve-Path (Join-Path $root "artifacts\publish")).Path).Replace('\', '/')
         $rootIss = ("$root").Replace('\', '/')
         $badDirIss = ((Resolve-Path $badDir).Path).Replace('\', '/')
-        & $iscc "/DAppVersion=$version" "/DPublishDir=$publishIss" "/DRepoRoot=$rootIss" "/O$badDirIss" "/F$badLeaf" (Join-Path $PSScriptRoot "Shellmason.iss")
+        & $iscc "/DAppVersion=$version" "/DPublishDir=$publishIss" "/DRepoRoot=$rootIss" "/O$badDirIss" "/F$badLeaf" (Join-Path $PSScriptRoot "Shellmason.iss") | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "Could not rebuild setup with a bad manifest." }
         if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $setupHash) {
             throw "The bad-manifest build changed the real setup."
         }
+        if (-not (Test-Path -LiteralPath $badExe)) { throw "Bad-manifest setup was not written to $badExe." }
         return $badExe
     }
     finally {

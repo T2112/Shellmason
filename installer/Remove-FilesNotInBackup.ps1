@@ -60,20 +60,13 @@ $manifestText = [System.IO.File]::ReadAllText($ManifestPath)
 foreach ($line in ($manifestText -split '\r\n|\n|\r')) {
     $trimmed = $line.Trim()
     if ($trimmed.Length -lt 67) { continue }
-    if ($trimmed.Substring(64, 2) -ne '  ') {
-        Write-Output "Skipped a manifest line that is not hash plus path: $trimmed"
-        continue
-    }
+    if ($trimmed.Substring(64, 2) -ne '  ') { continue }
     $name = ($trimmed.Substring(66).Trim() -replace '/', '\')
-    if ($name.Length -gt 0) {
-        $shipped[$name.ToLowerInvariant()] = $true
-        Write-Output "Manifest file: $name"
-    }
+    if ($name.Length -gt 0) { $shipped[$name.ToLowerInvariant()] = $true }
 }
 # Setup copies the manifest into {app}. The manifest does not list itself.
 $shipped['installmanifest.txt'] = $true
 if ($shipped.Count -lt 2) { throw "Install manifest has no files: $ManifestPath" }
-Write-Output "Manifest lists $($shipped.Count) files."
 
 $removed = 0
 $pending = New-Object System.Collections.Generic.Stack[string]
