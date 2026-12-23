@@ -265,7 +265,9 @@ public class RepositoryPresentationTests
         Assert.Contains("function KeepListHas", setup, StringComparison.Ordinal);
         Assert.DoesNotContain("OldRuntimeSize", setup, StringComparison.Ordinal);
         Assert.Contains("function RecoverStaleBackup: Boolean;", setup, StringComparison.Ordinal);
-        Assert.Contains("RobocopyMirror(BackupFiles, ExpandConstant('{app}'))", setup, StringComparison.Ordinal);
+        Assert.Contains("RobocopyCopy(BackupFiles, ExpandConstant('{app}'), '/E')", setup, StringComparison.Ordinal);
+        Assert.Contains("function BackupRoot: String; forward;", setup, StringComparison.Ordinal);
+        Assert.Contains("CleanupFailed then", setup, StringComparison.Ordinal);
         Assert.DoesNotContain("if InstallCompleted or (not ClosedRunningApps) then", setup, StringComparison.Ordinal);
         var closeCall = setup.IndexOf("RunInstalledAppScript(AppDir, 'Close'", StringComparison.Ordinal);
         var closedFlag = setup.IndexOf("ClosedRunningApps := True", StringComparison.Ordinal);

@@ -279,6 +279,151 @@ function Invoke-CleanupJunctionCase {
     Write-Host "cleanup-junction kept the user file and the sentinel, and removed the failed-install file."
 }
 
+function Get-ManifestRelativePath {
+    $manifest = Join-Path $PSScriptRoot "InstallManifest.txt"
+    foreach ($line in @(Get-Content -LiteralPath $manifest)) {
+        if ($line -match '^[0-9a-f]{64}  (.+)$') {
+            $rel = $Matches[1] -replace '/', '\'
+            if ($rel -like "*.json") { return $rel }
+        }
+    }
+    throw "Install manifest has no json file to lock."
+}
+
+function Start-LockWhenPresent([string] $Path) {
+    $lockScript = Join-Path $work "hold-when-present.ps1"
+    Set-Content -LiteralPath $lockScript -Encoding ascii -Value @'
+param([string] $LockedPath)
+$deadline = (Get-Date).AddSeconds(180)
+while (-not (Test-Path -LiteralPath $LockedPath)) {
+    if ((Get-Date) -gt $deadline) { exit 2 }
+    Start-Sleep -Milliseconds 50
+}
+# FileShare.Read lets cleanup read the file. Windows still refuses to delete it.
+$stream = [System.IO.File]::Open($LockedPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+try { Start-Sleep -Seconds 180 } finally { $stream.Dispose() }
+'@
+    return Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-File", $lockScript, "-LockedPath", $Path) -PassThru -WindowStyle Hidden
+}
+
+function New-BadManifestSetup {
+    $manifest = Join-Path $PSScriptRoot "InstallManifest.txt"
+    $publishManifest = Join-Path $root "artifacts\publish\InstallManifest.txt"
+    $savedManifest = [System.IO.File]::ReadAllBytes($manifest)
+    $setupHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
+    $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+    if (-not (Test-Path -LiteralPath $iscc)) {
+        $iscc = Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe"
+    }
+    if (-not (Test-Path -LiteralPath $iscc)) { throw "ISCC.exe was not found." }
+    $badDir = Join-Path $root "artifacts\bad-manifest"
+    New-Item -ItemType Directory -Force -Path $badDir | Out-Null
+    $badLeaf = "Shellmason-Setup-$version-BADMANIFEST-TEST"
+    $badExe = Join-Path $badDir "$badLeaf.exe"
+    try {
+        $text = [System.IO.File]::ReadAllText($manifest)
+        $flipped = $(if ($text[0] -eq '0') { '1' } else { '0' })
+        $utf8 = New-Object System.Text.UTF8Encoding $false
+        [System.IO.File]::WriteAllText($manifest, $flipped + $text.Substring(1), $utf8)
+        Copy-Item -LiteralPath $manifest -Destination $publishManifest -Force
+        $publishIss = ((Resolve-Path (Join-Path $root "artifacts\publish")).Path).Replace('\', '/')
+        $rootIss = ("$root").Replace('\', '/')
+        $badDirIss = ((Resolve-Path $badDir).Path).Replace('\', '/')
+        & $iscc "/DAppVersion=$version" "/DPublishDir=$publishIss" "/DRepoRoot=$rootIss" "/O$badDirIss" "/F$badLeaf" (Join-Path $PSScriptRoot "Shellmason.iss")
+        if ($LASTEXITCODE -ne 0) { throw "Could not rebuild setup with a bad manifest." }
+        if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $setupHash) {
+            throw "The bad-manifest build changed the real setup."
+        }
+        return $badExe
+    }
+    finally {
+        [System.IO.File]::WriteAllBytes($manifest, $savedManifest)
+        if (Test-Path -LiteralPath $publishManifest) {
+            Copy-Item -LiteralPath $manifest -Destination $publishManifest -Force
+        }
+    }
+}
+
+function Invoke-CleanupFailure {
+    $badSetup = New-BadManifestSetup
+    Install-Baseline
+    $rel = Get-ManifestRelativePath
+    $target = Join-Path $install $rel
+    if (-not (Test-Path -LiteralPath $target)) { throw "cleanup-failure baseline is missing $rel." }
+    Remove-Item -LiteralPath $target -Force
+    $locker = Start-LockWhenPresent $target
+    $log = Join-Path $work "cleanup-failure.log"
+    $backup = Join-Path $env:ProgramFiles "Shellmason.upgrade-backup"
+    try {
+        Start-Sleep -Seconds 1
+        $upgrade = Start-Process -FilePath $badSetup -ArgumentList (@(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=$install", "/LOG=$log"
+        )) -PassThru
+        Wait-Setup $upgrade "cleanup-failure"
+        Write-Host "cleanup-failure exit code $($upgrade.ExitCode)"
+        if ($upgrade.ExitCode -ne 5) {
+            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Select-Object -Last 80 | ForEach-Object { Write-Host $_ } }
+            throw "cleanup-failure expected exit 5, got $($upgrade.ExitCode)."
+        }
+        $logText = Get-Content -LiteralPath $log -Raw
+        if ($logText -notmatch "restored-file cleanup failed") {
+            throw "cleanup-failure log did not record the cleanup failure."
+        }
+        if ($logText -notlike "*$backup*") {
+            throw "cleanup-failure notice did not name the backup at $backup."
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path $backup "BACKUP.COMPLETE"))) {
+            throw "cleanup-failure deleted the upgrade backup."
+        }
+        Write-Host "cleanup-failure kept $backup and exited 5."
+    }
+    finally {
+        if ($locker -and -not $locker.HasExited) {
+            Stop-Process -Id $locker.Id -Force -ErrorAction SilentlyContinue
+        }
+        if (Test-Path -LiteralPath $backup) {
+            Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Invoke-StaleBackupRecovery {
+    Install-Baseline
+    $planted = Add-JunctionAndUserFile "stale-backup"
+    $backup = Join-Path $env:ProgramFiles "Shellmason.upgrade-backup"
+    if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force }
+    $files = Join-Path $backup "files"
+    New-Item -ItemType Directory -Force -Path $files | Out-Null
+    & robocopy.exe $install $files /E /COPY:DAT /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "stale-backup could not copy the baseline into the leftover backup." }
+    Set-Content -LiteralPath (Join-Path $backup "BACKUP.COMPLETE") -Value $baselineVersion -Encoding ascii
+    $guard = Join-Path $PSScriptRoot "Protect-UpgradeBackup.ps1"
+    & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $guard -Mode Lock -Path $backup
+    if ($LASTEXITCODE -ne 0) { throw "stale-backup could not lock the leftover backup." }
+    $corrupt = Join-Path $install (Get-ManifestRelativePath)
+    Add-Content -LiteralPath $corrupt -Value "corrupt" -Encoding ascii
+    $log = Join-Path $work "stale-backup.log"
+    $upgrade = Start-Process -FilePath $setup -ArgumentList (@(
+        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=$install", "/LOG=$log"
+    )) -PassThru
+    Wait-Setup $upgrade "stale-backup"
+    Write-Host "stale-backup exit code $($upgrade.ExitCode)"
+    if ($upgrade.ExitCode -ne 0) {
+        if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Select-Object -Last 80 | ForEach-Object { Write-Host $_ } }
+        throw "stale-backup expected exit 0, got $($upgrade.ExitCode)."
+    }
+    $logText = Get-Content -LiteralPath $log -Raw
+    if ($logText -notmatch "Restoring that backup before this run continues") {
+        throw "stale-backup log did not record the leftover restore."
+    }
+    if ($logText -notmatch "Removed files from the failed install") {
+        throw "stale-backup log did not record the cleanup."
+    }
+    Assert-JunctionAndUserFile $planted "stale-backup"
+    Assert-BackupGone "stale-backup"
+    Write-Host "stale-backup restored the leftover backup, ran cleanup, and kept the user file and sentinel."
+}
+
 function Invoke-FailedUpgrade([string] $Label, [string[]] $SetupArgs, [string] $ExpectExe) {
     Install-Baseline
     $planted = Add-JunctionAndUserFile $Label
@@ -539,6 +684,8 @@ $oldUpdaterArgs = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/
 try {
     if ($Case -ne "Mismatch") {
     Invoke-CleanupJunctionCase
+    Invoke-CleanupFailure
+    Invoke-StaleBackupRecovery
     Invoke-FailedUpgrade "relaunch-flag" @(
         "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CLOSEAPPLICATIONS", "/RELAUNCH"
     ) "Shellmason.exe"

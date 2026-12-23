@@ -178,6 +178,7 @@ function FinishPrepare: String; forward;
 procedure WriteSetupLog(const Line: String); forward;
 function OriginalUserAppData: String; forward;
 function OriginalUserTemp: String; forward;
+function BackupRoot: String; forward;
 
 // 0.3.0 and this version do not create a named mutex, so AppMutex cannot see a running copy.
 // Restart Manager does not close a file that is only in [InstallDelete]. This runs first and
@@ -419,13 +420,15 @@ begin
   Result := BackupRoot + '\BACKUP.COMPLETE';
 end;
 
-function RobocopyMirror(const Source, Dest: String): Boolean;
+function RobocopyCopy(const Source, Dest, Mode: String): Boolean;
 var
   Code: Integer;
   Params: String;
 begin
-  { /B reads a file that is open for reading, which the upgrade backup has to copy. }
-  Params := QuoteArg(Source) + ' ' + QuoteArg(Dest) + ' /MIR /COPY:DAT /XJ /B /R:1 /W:1 /NFL /NDL /NJH /NJS /NP';
+  { /B reads a file that is open for reading, which the upgrade backup has to copy.
+    /MIR makes the backup an exact copy. Restore uses /E so a locked extra file
+    stays for the cleanup, which then fails instead of robocopy failing first. }
+  Params := QuoteArg(Source) + ' ' + QuoteArg(Dest) + ' ' + Mode + ' /COPY:DAT /XJ /B /R:1 /W:1 /NFL /NDL /NJH /NJS /NP';
   if not Exec(ExpandConstant('{sys}\robocopy.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code) then
   begin
     Log('Could not start robocopy.');
@@ -436,6 +439,11 @@ begin
   Result := Code < 8;
   if not Result then
     Log('robocopy failed with exit code ' + IntToStr(Code) + '.');
+end;
+
+function RobocopyMirror(const Source, Dest: String): Boolean;
+begin
+  Result := RobocopyCopy(Source, Dest, '/MIR');
 end;
 
 function FolderBytes(const Path: String): Int64;
@@ -543,7 +551,7 @@ begin
   if not ForceDirectories(ExpandConstant('{app}')) then
     exit;
   Log('Restoring the previous program files.');
-  Result := RobocopyMirror(BackupFiles, ExpandConstant('{app}'));
+  Result := RobocopyCopy(BackupFiles, ExpandConstant('{app}'), '/E');
   if not Result then
     Log('Could not restore the previous program files. The installed copy may not run. The upgrade backup was left in place.');
 end;
@@ -1382,7 +1390,7 @@ end;
 
 function GetCustomSetupExitCode: Integer;
 begin
-  if VerificationFailed or ManifestCheckFailed then
+  if VerificationFailed or ManifestCheckFailed or CleanupFailed then
     Result := 5
   else
     Result := 0;
