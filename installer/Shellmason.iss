@@ -1020,8 +1020,8 @@ begin
   end;
   OriginalUserAppDataRead := True;
   OriginalUserAppDataPath := '';
-  { {tmp} is writable only by the elevated setup. The original user writes the
-    path under the public folder, which that user can write and setup can read. }
+  // The setup temp folder is writable only by the elevated setup. The original user
+  // writes the path under the public folder, which that user can write and setup can read.
   OutFile := OriginalUserHandoffFile('appdata');
   if FileExists(OutFile) then
     DeleteFile(OutFile);
@@ -1131,9 +1131,9 @@ begin
   OutFile := OriginalUserHandoffFile('temp');
   if FileExists(OutFile) then
     DeleteFile(OutFile);
-  { The updater calls Path.GetTempPath in the user who started it, then quits.
-    An elevated setup's own TEMP can be a different account. {tmp} is admin-only,
-    so the original user writes this path under the public folder. }
+  // The updater calls Path.GetTempPath in the user who started it, then quits.
+  // An elevated setup's own TEMP can be a different account. The setup temp folder
+  // is admin-only, so the original user writes this path under the public folder.
   Params := '-NoProfile -NonInteractive -Command ' +
     QuoteArg('$u = New-Object System.Text.UTF8Encoding $false; [IO.File]::WriteAllText(' +
       PsQuote(OutFile) + ', [IO.Path]::GetTempPath(), $u)');
