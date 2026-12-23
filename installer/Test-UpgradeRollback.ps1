@@ -392,6 +392,23 @@ function Invoke-CleanupFailure {
         $upgrade = Start-Process -FilePath $setup -ArgumentList (@(
             "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=$install", "/LOG=$log"
         )) -PassThru
+        $unlockBy = (Get-Date).AddSeconds(180)
+        $appLogDir = Join-Path $env:APPDATA "Shellmason\logs"
+        while (-not $upgrade.HasExited -and (Get-Date) -lt $unlockBy) {
+            $seen = $false
+            foreach ($candidate in @($log) + @(Get-ChildItem -LiteralPath $appLogDir -Filter "setup-*.log" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })) {
+                if (-not (Test-Path -LiteralPath $candidate)) { continue }
+                $text = Get-Content -LiteralPath $candidate -Raw -ErrorAction SilentlyContinue
+                if ($text -match "restored-file cleanup failed") { $seen = $true; break }
+            }
+            if ($seen) {
+                if ($locker -and -not $locker.HasExited) {
+                    Stop-Process -Id $locker.Id -Force -ErrorAction SilentlyContinue
+                }
+                break
+            }
+            Start-Sleep -Milliseconds 200
+        }
         Wait-Setup $upgrade "cleanup-failure"
         Write-Host "cleanup-failure exit code $($upgrade.ExitCode)"
         if (-not (Test-Path -LiteralPath $log)) { throw "cleanup-failure did not write $log." }

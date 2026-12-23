@@ -752,9 +752,12 @@ begin
     Log('The installed files match the manifest. Retrying cleanup of the leftover upgrade backup.');
     if not RemoveFilesNotInBackup then
     begin
+      { PrepareToInstall failure exits with 7, and Inno ignores
+        GetCustomSetupExitCode unless setup otherwise finishes with 0.
+        Keep the backup, remember the failure, and let setup finish so the
+        exit code can be 5. }
       CleanupFailed := True;
       WriteSetupLog('The restored-file cleanup failed. The backup was left at ' + BackupRoot + '.');
-      Result := False;
       exit;
     end;
     DiscardBackup;
@@ -774,7 +777,6 @@ begin
     begin
       CleanupFailed := True;
       WriteSetupLog('The restored-file cleanup failed. The backup was left at ' + BackupRoot + '.');
-      Result := False;
     end
     else
       DiscardBackup;
@@ -796,6 +798,12 @@ begin
   if not EnoughDiskForBackup(AppDir, ExpandConstant('{autopf}')) then
   begin
     Result := False;
+    exit;
+  end;
+  if CleanupFailed then
+  begin
+    Log('Leaving the upgrade backup because the restored-file cleanup failed.');
+    BackupCreated := True;
     exit;
   end;
   if BackupCreated then
@@ -939,7 +947,7 @@ begin
     end
     else
     begin
-      if BackupCreated then
+      if BackupCreated and (not CleanupFailed) then
         DiscardBackup;
       InstallCompleted := True;
       DeleteOldProgramFiles;
@@ -1432,7 +1440,7 @@ procedure DeinitializeSetup;
 begin
   EnsureSetupLog;
   FinishInterruptedInstall;
-  if BackupCreated and InstallCompleted then
+  if BackupCreated and InstallCompleted and (not CleanupFailed) then
     DiscardBackup;
   if ManifestCheckFailed then
   begin
@@ -1441,7 +1449,9 @@ begin
   end;
   if InstallCompleted then
   begin
-    if WizardSilent and RelaunchRequested and (not VerificationFailed) then
+    if CleanupFailed then
+      ShowNotice('The previous program files were put back, but setup could not remove every file from the failed install. The backup is still at ' + BackupRoot + '.')
+    else if WizardSilent and RelaunchRequested and (not VerificationFailed) then
       LaunchAfterSilentSuccess;
     exit;
   end;
