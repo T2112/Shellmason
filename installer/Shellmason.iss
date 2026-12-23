@@ -74,6 +74,7 @@ Source: "Protect-UpgradeBackup.ps1"; Flags: dontcopy
 ; The same file is also copied into the publish folder, so a finished install has it on disk.
 Source: "InstallManifest.txt"; Flags: dontcopy
 Source: "Test-InstallManifest.ps1"; Flags: dontcopy
+Source: "Remove-FilesNotInBackup.ps1"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\Shellmason.exe"; IconFilename: "{app}\Shellmason.exe"
@@ -113,6 +114,10 @@ var
   RestoreFailed: Boolean;
   OriginalUserTempRead: Boolean;
   OriginalUserTempPath: String;
+  OriginalUserAppDataRead: Boolean;
+  OriginalUserAppDataPath: String;
+  SetupLogPath: String;
+  SetupLogReady: Boolean;
   VerificationFailed: Boolean;
   ManifestCheckFailed: Boolean;
 
@@ -169,6 +174,9 @@ end;
 
 function RecoverStaleBackup: Boolean; forward;
 function FinishPrepare: String; forward;
+procedure WriteSetupLog(const Line: String); forward;
+function OriginalUserAppData: String; forward;
+function OriginalUserTemp: String; forward;
 
 // 0.3.0 and this version do not create a named mutex, so AppMutex cannot see a running copy.
 // Restart Manager does not close a file that is only in [InstallDelete]. This runs first and
@@ -331,18 +339,36 @@ begin
     (Pos(#10 + LowerCase(RelativeName) + #13, Text) > 0);
 end;
 
-procedure DeleteRuntimeNotInKeep(const Mask: String);
+procedure DeleteRuntimeNotInKeep(const Dir, Mask: String);
 var
   Found: TFindRec;
-  Dir: String;
+  Path: String;
 begin
-  Dir := ExpandConstant('{app}');
-  if not FindFirst(Dir + '\' + Mask, Found) then
+  if FindFirst(Dir + '\' + Mask, Found) then
+  begin
+    try
+      repeat
+        if (Found.Name <> '.') and (Found.Name <> '..') and (not KeepListHas(Found.Name)) then
+        begin
+          Path := Dir + '\' + Found.Name;
+          if DeleteFile(Path) then
+            Log('Removed a runtime file this version does not ship: ' + Path)
+          else
+            Log('Could not remove a runtime file this version does not ship: ' + Path);
+        end;
+      until not FindNext(Found);
+    finally
+      FindClose(Found);
+    end;
+  end;
+  if not FindFirst(Dir + '\*', Found) then
     exit;
   try
     repeat
-      if (Found.Name <> '.') and (Found.Name <> '..') and (not KeepListHas(Found.Name)) then
-        DeleteFile(Dir + '\' + Found.Name);
+      if (Found.Name <> '.') and (Found.Name <> '..') and
+        ((Found.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and
+        ((Found.Attributes and 1024) = 0) then
+        DeleteRuntimeNotInKeep(Dir + '\' + Found.Name, Mask);
     until not FindNext(Found);
   finally
     FindClose(Found);
@@ -357,8 +383,8 @@ begin
     Log('Runtime keep list was not found. Old runtime debug files were left in place.');
     exit;
   end;
-  DeleteRuntimeNotInKeep('mscordaccore_*.dll');
-  DeleteRuntimeNotInKeep('mscordbi_*.dll');
+  DeleteRuntimeNotInKeep(ExpandConstant('{app}'), 'mscordaccore_*.dll');
+  DeleteRuntimeNotInKeep(ExpandConstant('{app}'), 'mscordbi_*.dll');
 end;
 
 function BackupRoot: String;
@@ -504,6 +530,36 @@ begin
   Result := RobocopyMirror(BackupFiles, ExpandConstant('{app}'));
   if not Result then
     Log('Could not restore the previous program files. The installed copy may not run. The upgrade backup was left in place.');
+end;
+
+function RemoveFilesNotInBackup: Boolean;
+var
+  Params: String;
+  Code: Integer;
+begin
+  Result := False;
+  try
+    ExtractTemporaryFile('Remove-FilesNotInBackup.ps1');
+  except
+    WriteSetupLog('Could not extract the restored-file cleanup.');
+    exit;
+  end;
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' +
+    QuoteArg(ExpandConstant('{tmp}\Remove-FilesNotInBackup.ps1')) +
+    ' -AppDir ' + QuoteArg(ExpandConstant('{app}')) +
+    ' -BackupFiles ' + QuoteArg(BackupFiles);
+  if not Exec(PowershellExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code) then
+  begin
+    WriteSetupLog('Could not start the restored-file cleanup.');
+    exit;
+  end;
+  if Code <> 0 then
+  begin
+    WriteSetupLog('The restored-file cleanup exited with code ' + IntToStr(Code) + '.');
+    exit;
+  end;
+  WriteSetupLog('Removed files the restored version did not ship.');
+  Result := True;
 end;
 
 function InstalledDisplayVersion: String;
@@ -822,7 +878,7 @@ begin
       if not ManifestCheckFailed then
       begin
         VerificationFailed := True;
-        Log('The new files did not match the manifest, so the previous program will be put back. The installed files are left as that previous version.');
+        WriteSetupLog('The new files did not match the manifest, so the previous program will be put back. The installed files are left as that previous version.');
       end;
     end
     else
@@ -893,6 +949,97 @@ function SameDir(const Left, Right: String): Boolean;
 begin
   Result := (Left <> '') and (Right <> '') and
     (CompareText(AddBackslash(Left), AddBackslash(Right)) = 0);
+end;
+
+function OriginalUserAppData: String;
+var
+  OutFile, Params: String;
+  Code: Integer;
+  Text: AnsiString;
+begin
+  if OriginalUserAppDataRead then
+  begin
+    Result := OriginalUserAppDataPath;
+    exit;
+  end;
+  OriginalUserAppDataRead := True;
+  OriginalUserAppDataPath := '';
+  OutFile := ExpandConstant('{tmp}\original-user-appdata.txt');
+  if FileExists(OutFile) then
+    DeleteFile(OutFile);
+  { Elevated setup can see a different AppData than the user who started it. }
+  Params := '-NoProfile -NonInteractive -Command ' +
+    QuoteArg('$u = New-Object System.Text.UTF8Encoding $false; [IO.File]::WriteAllText(' +
+      PsQuote(OutFile) + ', [Environment]::GetFolderPath(''ApplicationData''), $u)');
+  if ExecAsOriginalUser(PowershellExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code) and
+    (Code = 0) and LoadStringFromFile(OutFile, Text) then
+  begin
+    if (Length(Text) >= 3) and (Text[1] = #$EF) and (Text[2] = #$BB) and (Text[3] = #$BF) then
+      Text := Copy(Text, 4, MaxInt);
+    OriginalUserAppDataPath := WithoutBom(String(Text));
+  end;
+  if OriginalUserAppDataPath = '' then
+    OriginalUserAppDataPath := GetEnv('APPDATA');
+  if OriginalUserAppDataPath = '' then
+    OriginalUserAppDataPath := ExpandConstant('{userappdata}');
+  Result := OriginalUserAppDataPath;
+end;
+
+procedure WriteSetupLog(const Line: String);
+begin
+  Log(Line);
+  if (not SetupLogReady) or (SetupLogPath = '') then
+    exit;
+  if not SaveStringToFile(SetupLogPath, Line + #13#10, True) then
+    Log('Could not append to the setup log at ' + SetupLogPath + '.');
+end;
+
+procedure EnsureSetupLog;
+var
+  Folder, Stamp, Fallback: String;
+begin
+  if SetupLogReady then
+    exit;
+  Stamp := GetDateTimeString('yyyymmdd-hhnnss', '-', '-');
+  Folder := AddBackslash(OriginalUserAppData) + 'Shellmason\logs';
+  if ForceDirectories(Folder) then
+  begin
+    SetupLogPath := Folder + '\setup-' + Stamp + '-' +
+      ExtractFileName(RemoveBackslash(ExpandConstant('{tmp}'))) + '.log';
+    if SaveStringToFile(SetupLogPath, 'Shellmason setup log' + #13#10, False) then
+    begin
+      SetupLogReady := True;
+      WriteSetupLog('Setup started. This log is ' + SetupLogPath + '.');
+      exit;
+    end;
+  end;
+  Fallback := AddBackslash(OriginalUserTemp) + 'Shellmason-logs';
+  if ForceDirectories(Fallback) then
+  begin
+    SetupLogPath := Fallback + '\setup-' + Stamp + '.log';
+    if SaveStringToFile(SetupLogPath, 'Shellmason setup log' + #13#10, False) then
+    begin
+      SetupLogReady := True;
+      WriteSetupLog('Setup started. The AppData log folder could not be written. This log is ' + SetupLogPath + '.');
+      exit;
+    end;
+  end;
+  SetupLogPath := '';
+  Log('Could not write a setup log.');
+end;
+
+function InitializeSetup: Boolean;
+begin
+  Result := True;
+  EnsureSetupLog;
+end;
+
+function UpdateCheckSuppressed: Boolean;
+var
+  Value: String;
+begin
+  Value := Trim(GetEnv('SHELLMASON_NO_UPDATE_CHECK'));
+  Result := (CompareText(Value, '1') = 0) or (CompareText(Value, 'true') = 0) or (CompareText(Value, 'yes') = 0);
 end;
 
 function OriginalUserTemp: String;
@@ -1062,38 +1209,23 @@ begin
     Log('Could not set the installed version back to ' + Version + '.');
 end;
 
-function NoticeScriptPath: String;
-begin
-  // The setup temp folder name is already unique. The script must not live in that folder.
-  Result := AddBackslash(OriginalUserTemp) + 'shellmason-restore-failed-' +
-    ExtractFileName(RemoveBackslash(ExpandConstant('{tmp}'))) + '.ps1';
-end;
-
 procedure ShowNotice(const Message: String);
 var
-  Script: String;
-  Code: Integer;
+  Text: String;
 begin
-  Log(Message);
-  if not WizardSilent then
+  EnsureSetupLog;
+  Text := Message;
+  if SetupLogPath <> '' then
+    Text := Text + ' The setup log is ' + SetupLogPath + '.'
+  else
+    Text := Text + ' The setup log could not be written.';
+  WriteSetupLog(Text);
+  if WizardSilent then
   begin
-    MsgBox(Message, mbError, MB_OK);
+    WriteSetupLog('Silent setup did not show a notice window.');
     exit;
   end;
-  Script := NoticeScriptPath;
-  if not SaveStringToFile(Script,
-    'Add-Type -AssemblyName System.Windows.Forms' + #13#10 +
-    '[System.Windows.Forms.MessageBox]::Show(' + PsQuote(Message) + ', ''Shellmason'')' + #13#10 +
-    'Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue' + #13#10,
-    False) then
-  begin
-    Log('Could not write the restore-failed notice.');
-    exit;
-  end;
-  if not ExecAsOriginalUser(PowershellExe,
-    '-NoProfile -STA -ExecutionPolicy Bypass -File ' + QuoteArg(Script),
-    '', SW_HIDE, ewNoWait, Code) then
-    Log('Could not show the restore-failed notice.');
+  MsgBox(Text, mbError, MB_OK);
 end;
 
 procedure RelaunchExistingApp;
@@ -1130,16 +1262,21 @@ begin
     Exe := ExpandConstant('{app}\PsGuiBuilder.exe');
   if not FileExists(Exe) then
     exit;
-  LogPath := '';
-  try
-    LogPath := ExpandConstant('{log}');
-  except
-    LogPath := '';
+  LogPath := SetupLogPath;
+  if LogPath = '' then
+  begin
+    try
+      LogPath := ExpandConstant('{log}');
+    except
+      LogPath := '';
+    end;
   end;
   if LogPath <> '' then
     Params := '--update-aborted ' + QuoteArg(LogPath)
   else
     Params := '--update-aborted';
+  if UpdateCheckSuppressed then
+    Params := Params + ' --no-update-check';
   ExecAsOriginalUser(Exe, Params, '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
@@ -1154,28 +1291,33 @@ begin
     exit;
   if not FileExists(ExpandConstant('{app}\Shellmason.exe')) then
     exit;
-  ExecAsOriginalUser(ExpandConstant('{app}\Shellmason.exe'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
+  if UpdateCheckSuppressed then
+    ExecAsOriginalUser(ExpandConstant('{app}\Shellmason.exe'), '--no-update-check', '', SW_SHOWNORMAL, ewNoWait, Code)
+  else
+    ExecAsOriginalUser(ExpandConstant('{app}\Shellmason.exe'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
 procedure DeinitializeSetup;
 begin
+  EnsureSetupLog;
   if InstallStarted and (not InstallCompleted) and BackupCreated then
   begin
     if ManifestCheckFailed then
-      Log('The install check did not run, so the new files were left as they are. The backup was left in place.')
+      WriteSetupLog('The install check did not run, so the new files were left as they are. The backup was left in place.')
     else
     begin
-      Log('Installation did not finish. Restoring the previous program files.');
+      WriteSetupLog('Installation did not finish. Restoring the previous program files.');
       if RestoreBackup then
       begin
+        if not RemoveFilesNotInBackup then
+          WriteSetupLog('Could not remove every file the restored version did not ship.');
         if VerificationFailed then
         begin
-          Log('The new files did not match the manifest, so the previous program was put back. The installed files are left as that previous version. The backup was left in place.');
+          WriteSetupLog('The new files did not match the manifest, so the previous program was put back. The installed files are left as that previous version.');
           RepairRestoredShortcuts;
           RestoreDisplayVersion;
-        end
-        else
-          DiscardBackup;
+        end;
+        DiscardBackup;
       end
       else
         RestoreFailed := True;

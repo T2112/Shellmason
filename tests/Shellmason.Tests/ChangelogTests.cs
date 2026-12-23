@@ -31,9 +31,12 @@ public class ChangelogTests
         Assert.Contains("the previous program is not started", release, StringComparison.Ordinal);
         Assert.Contains("not any folder named Temp", release, StringComparison.Ordinal);
         Assert.Contains("A byte-order mark on that path is ignored.", release, StringComparison.Ordinal);
-        Assert.Contains("setup does not wait for OK", release, StringComparison.Ordinal);
+        Assert.Contains("does not show a window", release, StringComparison.Ordinal);
+        Assert.Contains("%APPDATA%\\Shellmason\\logs\\setup-<timestamp>-<id>.log", release, StringComparison.Ordinal);
         Assert.Contains("or if Everyone can", release, StringComparison.Ordinal);
         Assert.Contains("names the setup log", release, StringComparison.Ordinal);
+        Assert.Contains("--no-update-check", release, StringComparison.Ordinal);
+        Assert.Contains("installed 0.5.3", release, StringComparison.Ordinal);
         Assert.Contains("Users or Authenticated Users can create files in Program Files", release, StringComparison.Ordinal);
         Assert.Contains("matches the manifest shipped with setup", release, StringComparison.Ordinal);
         Assert.Contains("exits with code 5, the same code as a copy that was aborted", release, StringComparison.Ordinal);

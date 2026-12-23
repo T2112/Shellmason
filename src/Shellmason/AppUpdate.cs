@@ -40,8 +40,18 @@ public sealed class AppUpdateController
         return assembly.GetName().Version?.ToString() ?? "0.0.0";
     }
 
+    public static bool ChecksSuppressed()
+    {
+        return UpdateCheckSuppression.IsSuppressed(
+            Environment.GetCommandLineArgs(),
+            Environment.GetEnvironmentVariable(UpdateCheckSuppression.EnvironmentVariable));
+    }
+
     public async Task CheckOnLaunchAsync()
     {
+        if (ChecksSuppressed())
+            return;
+
         try
         {
             await Task.Delay(400).ConfigureAwait(true);
@@ -55,6 +65,13 @@ public sealed class AppUpdateController
 
     public async Task CheckAsync(bool manual)
     {
+        if (ChecksSuppressed())
+        {
+            if (manual)
+                MessageBox.Show(_owner, "Update checks are turned off for this run.", ProductName.Name, MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
         if (Interlocked.Exchange(ref _busy, 1) == 1)
             return;
 

@@ -53,6 +53,8 @@ public class RepositoryPresentationTests
         Assert.Contains("[CHANGELOG.md](CHANGELOG.md)", readme, StringComparison.Ordinal);
         Assert.Contains("https://github.com/T2112/Shellmason/issues", readme, StringComparison.Ordinal);
         Assert.Contains("Point `SHELLMASON_SHELL` at a PowerShell 7 executable", readme, StringComparison.Ordinal);
+        Assert.Contains("--no-update-check", readme, StringComparison.Ordinal);
+        Assert.Contains("%APPDATA%\\Shellmason\\logs\\setup-<timestamp>-<id>.log", readme, StringComparison.Ordinal);
         Assert.Contains("When `SHELLMASON_SHELL` is not set, `PSGUIBUILDER_SHELL` is still read.", readme, StringComparison.Ordinal);
     }
 
@@ -213,7 +215,13 @@ public class RepositoryPresentationTests
         Assert.Contains("ewNoWait, Code", setup, StringComparison.Ordinal);
         Assert.DoesNotContain("ExtractFileName(Parent), 'Temp'", setup, StringComparison.Ordinal);
         Assert.Contains("procedure ShowNotice(const Message: String);", setup, StringComparison.Ordinal);
+        Assert.Contains("Silent setup did not show a notice window.", setup, StringComparison.Ordinal);
+        Assert.Contains("The setup log is ", setup, StringComparison.Ordinal);
+        Assert.Contains("Shellmason\\logs", setup, StringComparison.Ordinal);
+        Assert.Contains("--no-update-check", setup, StringComparison.Ordinal);
+        Assert.Contains("Remove-FilesNotInBackup.ps1", setup, StringComparison.Ordinal);
         Assert.Contains("ExecAsOriginalUser(PowershellExe,", setup, StringComparison.Ordinal);
+        Assert.DoesNotContain("System.Windows.Forms.MessageBox", setup, StringComparison.Ordinal);
         Assert.DoesNotContain("function BackupIsOlderThanInstalled", setup, StringComparison.Ordinal);
         Assert.Contains("The previous version will be put back.", setup, StringComparison.Ordinal);
         Assert.Contains("[Run] postinstall is processed after ssPostInstall", setup, StringComparison.Ordinal);
