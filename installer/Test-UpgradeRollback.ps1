@@ -260,7 +260,9 @@ function Invoke-CleanupJunctionCase {
     Set-Content -LiteralPath (Join-Path $backup "Shellmason.exe") -Value "restored" -Encoding ascii
     $manifest = Join-Path $rootCase "InstallManifest.txt"
     $utf8 = New-Object System.Text.UTF8Encoding $false
-    $manifestText = ("0" * 64) + "  Shellmason.exe`r`n" + ("1" * 64) + "  Shellmason.dll`r`n"
+    # The sentinel path is in the manifest so a walk that follows the junction would delete it.
+    $manifestText = ("0" * 64) + "  Shellmason.exe`r`n" + ("1" * 64) + "  Shellmason.dll`r`n" +
+        ("2" * 64) + "  outside-link\mscordaccore_junction_sentinel.dll`r`n"
     [System.IO.File]::WriteAllText($manifest, $manifestText, $utf8)
     $script = Join-Path $PSScriptRoot "Remove-FilesNotInBackup.ps1"
     & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $script -AppDir $app -BackupFiles $backup -ManifestPath $manifest
@@ -275,6 +277,19 @@ function Invoke-CleanupJunctionCase {
         throw "cleanup-junction deleted the sentinel through the junction."
     }
     Write-Host "cleanup-junction kept the user file and the sentinel, and removed the failed-install file."
+
+    $driveLog = & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $script -AppDir "C:\" -BackupFiles $backup -ManifestPath $manifest 2>&1
+    if ($LASTEXITCODE -eq 0) { throw "cleanup-junction accepted a drive root as the install folder." }
+    if (($driveLog | Out-String) -notmatch "drive root") { throw "cleanup-junction did not refuse the drive root." }
+
+    $ancestor = Join-Path $rootCase "ancestor-link"
+    cmd.exe /c "mklink /J `"$ancestor`" `"$rootCase`"" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "cleanup-junction could not create the ancestor junction." }
+    $nested = Join-Path $ancestor "app"
+    $ancestorLog = & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $script -AppDir $nested -BackupFiles $backup -ManifestPath $manifest 2>&1
+    if ($LASTEXITCODE -eq 0) { throw "cleanup-junction accepted an install folder under a junction." }
+    if (($ancestorLog | Out-String) -notmatch "ancestor") { throw "cleanup-junction did not refuse the ancestor junction." }
+    Write-Host "cleanup-junction refused a drive root and an ancestor junction."
 }
 
 function Get-ManifestRelativePath {
@@ -344,29 +359,56 @@ function New-BadManifestSetup {
 }
 
 function Invoke-CleanupFailure {
-    $badSetup = New-BadManifestSetup
     Install-Baseline
     $rel = Get-ManifestRelativePath
     $target = Join-Path $install $rel
     if (-not (Test-Path -LiteralPath $target)) { throw "cleanup-failure baseline is missing $rel." }
-    Remove-Item -LiteralPath $target -Force
-    $locker = Start-LockWhenPresent $target
-    $log = Join-Path $work "cleanup-failure.log"
     $backup = Join-Path $env:ProgramFiles "Shellmason.upgrade-backup"
+    if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force }
+    $files = Join-Path $backup "files"
+    New-Item -ItemType Directory -Force -Path $files | Out-Null
+    $nativeErrors = $PSNativeCommandUseErrorActionPreference
+    $PSNativeCommandUseErrorActionPreference = $false
     try {
-        Start-Sleep -Seconds 1
-        $upgrade = Start-Process -FilePath $badSetup -ArgumentList (@(
+        & robocopy.exe $install $files /E /COPY:DAT /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+        $copyCode = $LASTEXITCODE
+    }
+    finally {
+        $PSNativeCommandUseErrorActionPreference = $nativeErrors
+    }
+    if ($copyCode -ge 8) { throw "cleanup-failure could not copy the baseline into the leftover backup." }
+    Remove-Item -LiteralPath (Join-Path $files $rel) -Force
+    Set-Content -LiteralPath (Join-Path $backup "BACKUP.COMPLETE") -Value $baselineVersion -Encoding ascii
+    $guard = Join-Path $PSScriptRoot "Protect-UpgradeBackup.ps1"
+    & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $guard -Mode Lock -Path $backup
+    if ($LASTEXITCODE -ne 0) { throw "cleanup-failure could not lock the leftover backup." }
+    $locker = Start-Process -FilePath "powershell.exe" -ArgumentList @(
+        "-NoProfile", "-Command",
+        "`$s = [IO.File]::Open('$($target.Replace('\','\\'))', 'Open', 'Read', 'Read'); Start-Sleep -Seconds 180; `$s.Dispose()"
+    ) -PassThru -WindowStyle Hidden
+    Start-Sleep -Seconds 1
+    $log = Join-Path $work "cleanup-failure.log"
+    try {
+        $upgrade = Start-Process -FilePath $setup -ArgumentList (@(
             "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=$install", "/LOG=$log"
         )) -PassThru
         Wait-Setup $upgrade "cleanup-failure"
         Write-Host "cleanup-failure exit code $($upgrade.ExitCode)"
-        if ($upgrade.ExitCode -ne 5) {
-            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Select-Object -Last 80 | ForEach-Object { Write-Host $_ } }
-            throw "cleanup-failure expected exit 5, got $($upgrade.ExitCode)."
-        }
+        if (-not (Test-Path -LiteralPath $log)) { throw "cleanup-failure did not write $log." }
         $logText = Get-Content -LiteralPath $log -Raw
         if ($logText -notmatch "restored-file cleanup failed") {
+            Get-Content -LiteralPath $log | Select-Object -Last 80 | ForEach-Object { Write-Host $_ }
             throw "cleanup-failure log did not record the cleanup failure."
+        }
+        if ($logText -match "did not match the manifest") {
+            throw "cleanup-failure exit came from a manifest mismatch."
+        }
+        if ($logText -match "Installation did not finish") {
+            throw "cleanup-failure exit came from a copy abort."
+        }
+        if ($upgrade.ExitCode -ne 5) {
+            Get-Content -LiteralPath $log | Select-Object -Last 80 | ForEach-Object { Write-Host $_ }
+            throw "cleanup-failure expected exit 5, got $($upgrade.ExitCode)."
         }
         if ($logText -notlike "*$backup*") {
             throw "cleanup-failure notice did not name the backup at $backup."

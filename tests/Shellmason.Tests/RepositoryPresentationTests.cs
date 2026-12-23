@@ -229,6 +229,12 @@ public class RepositoryPresentationTests
         Assert.Contains("ReparsePoint", cleanup, StringComparison.Ordinal);
         Assert.DoesNotContain("Get-ChildItem", cleanup, StringComparison.Ordinal);
         Assert.Contains("Test-UnderRoot", cleanup, StringComparison.Ordinal);
+        Assert.Contains("Test-DriveRoot", cleanup, StringComparison.Ordinal);
+        Assert.Contains("Assert-AncestorsNotReparse", cleanup, StringComparison.Ordinal);
+        Assert.Contains("Original user AppData is ", setup, StringComparison.Ordinal);
+        Assert.Contains("Original user temp is ", setup, StringComparison.Ordinal);
+        Assert.Contains("FinishInterruptedInstall", setup, StringComparison.Ordinal);
+        Assert.Contains("Retrying cleanup of the leftover upgrade backup.", setup, StringComparison.Ordinal);
         Assert.Contains("ExecAsOriginalUser(PowershellExe,", setup, StringComparison.Ordinal);
         Assert.DoesNotContain("System.Windows.Forms.MessageBox", setup, StringComparison.Ordinal);
         Assert.DoesNotContain("function BackupIsOlderThanInstalled", setup, StringComparison.Ordinal);
@@ -254,7 +260,7 @@ public class RepositoryPresentationTests
         Assert.Contains("S-1-5-11", guard, StringComparison.Ordinal);
         Assert.Contains("\"S-1-1-0\"", guard, StringComparison.Ordinal);
         Assert.Contains("Assert-AdminOwner $parent", guard, StringComparison.Ordinal);
-        Assert.Contains("The installed files match the manifest. Removing the leftover upgrade backup.", setup, StringComparison.Ordinal);
+        Assert.Contains("The installed files match the manifest. Retrying cleanup of the leftover upgrade backup.", setup, StringComparison.Ordinal);
         Assert.Contains("Assert-ParentNotWritableByUsers", guard, StringComparison.Ordinal);
         Assert.Contains("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", guard, StringComparison.Ordinal);
         Assert.Contains("Protect-UpgradeBackup.ps1", setup, StringComparison.Ordinal);

@@ -121,6 +121,7 @@ var
   VerificationFailed: Boolean;
   ManifestCheckFailed: Boolean;
   CleanupFailed: Boolean;
+  RestoreDone: Boolean;
 
 function PowershellExe: String;
 begin
@@ -179,6 +180,9 @@ procedure WriteSetupLog(const Line: String); forward;
 function OriginalUserAppData: String; forward;
 function OriginalUserTemp: String; forward;
 function BackupRoot: String; forward;
+procedure FinishInterruptedInstall; forward;
+function RestoredProgramExe: String; forward;
+function OriginalUserHandoffFile(const Kind: String): String; forward;
 
 // 0.3.0 and this version do not create a named mutex, so AppMutex cannot see a running copy.
 // Restart Manager does not close a file that is only in [InstallDelete]. This runs first and
@@ -743,7 +747,16 @@ begin
   end;
   if InstalledManifestMatches then
   begin
-    Log('The installed files match the manifest. Removing the leftover upgrade backup.');
+    { Extra files can remain after a cleanup that failed. Retry that cleanup
+      before the leftover backup is removed. }
+    Log('The installed files match the manifest. Retrying cleanup of the leftover upgrade backup.');
+    if not RemoveFilesNotInBackup then
+    begin
+      CleanupFailed := True;
+      WriteSetupLog('The restored-file cleanup failed. The backup was left at ' + BackupRoot + '.');
+      Result := False;
+      exit;
+    end;
     DiscardBackup;
     exit;
   end;
@@ -919,6 +932,9 @@ begin
       begin
         VerificationFailed := True;
         WriteSetupLog('The new files did not match the manifest, so the previous program will be put back. The installed files are left as that previous version.');
+        { Inno reads GetCustomSetupExitCode before DeinitializeSetup. Restore and
+          cleanup have to finish here so a failed cleanup can still exit with 5. }
+        FinishInterruptedInstall;
       end;
     end
     else
@@ -1004,10 +1020,11 @@ begin
   end;
   OriginalUserAppDataRead := True;
   OriginalUserAppDataPath := '';
-  OutFile := ExpandConstant('{tmp}\original-user-appdata.txt');
+  { {tmp} is writable only by the elevated setup. The original user writes the
+    path under the public folder, which that user can write and setup can read. }
+  OutFile := OriginalUserHandoffFile('appdata');
   if FileExists(OutFile) then
     DeleteFile(OutFile);
-  { Elevated setup can see a different AppData than the user who started it. }
   Params := '-NoProfile -NonInteractive -Command ' +
     QuoteArg('$u = New-Object System.Text.UTF8Encoding $false; [IO.File]::WriteAllText(' +
       PsQuote(OutFile) + ', [Environment]::GetFolderPath(''ApplicationData''), $u)');
@@ -1018,9 +1035,24 @@ begin
       Text := Copy(Text, 4, MaxInt);
     OriginalUserAppDataPath := WithoutBom(String(Text));
   end;
-  { An elevated setup's own APPDATA can be the administrator's folder.
-    If the original user's AppData cannot be read, leave this empty and use Temp. }
+  if FileExists(OutFile) then
+    DeleteFile(OutFile);
+  if OriginalUserAppDataPath <> '' then
+    Log('Original user AppData is ' + OriginalUserAppDataPath + '.')
+  else
+    Log('Could not read the original user AppData. The setup log will use that user''s temp folder.');
   Result := OriginalUserAppDataPath;
+end;
+
+function OriginalUserHandoffFile(const Kind: String): String;
+var
+  PublicDir: String;
+begin
+  PublicDir := GetEnv('PUBLIC');
+  if PublicDir = '' then
+    PublicDir := ExpandConstant('{commonappdata}');
+  Result := AddBackslash(PublicDir) + 'shellmason-' +
+    ExtractFileName(RemoveBackslash(ExpandConstant('{tmp}'))) + '-' + Kind + '.txt';
 end;
 
 procedure WriteSetupLog(const Line: String);
@@ -1096,11 +1128,12 @@ begin
   end;
   OriginalUserTempRead := True;
   OriginalUserTempPath := '';
-  OutFile := ExpandConstant('{tmp}\original-user-temp.txt');
+  OutFile := OriginalUserHandoffFile('temp');
   if FileExists(OutFile) then
     DeleteFile(OutFile);
   { The updater calls Path.GetTempPath in the user who started it, then quits.
-    An elevated setup's own TEMP can be a different account. }
+    An elevated setup's own TEMP can be a different account. {tmp} is admin-only,
+    so the original user writes this path under the public folder. }
   Params := '-NoProfile -NonInteractive -Command ' +
     QuoteArg('$u = New-Object System.Text.UTF8Encoding $false; [IO.File]::WriteAllText(' +
       PsQuote(OutFile) + ', [IO.Path]::GetTempPath(), $u)');
@@ -1111,10 +1144,17 @@ begin
       Text := Copy(Text, 4, MaxInt);
     OriginalUserTempPath := WithoutBom(String(Text));
   end;
-  if OriginalUserTempPath = '' then
+  if FileExists(OutFile) then
+    DeleteFile(OutFile);
+  if OriginalUserTempPath <> '' then
+    Log('Original user temp is ' + OriginalUserTempPath + '.')
+  else
+  begin
     OriginalUserTempPath := GetEnv('TEMP');
-  if OriginalUserTempPath = '' then
-    OriginalUserTempPath := ExpandConstant('{localappdata}\Temp');
+    if OriginalUserTempPath = '' then
+      OriginalUserTempPath := ExpandConstant('{localappdata}\Temp');
+    Log('Could not read the original user temp. Using ' + OriginalUserTempPath + '.');
+  end;
   Result := OriginalUserTempPath;
 end;
 
@@ -1186,11 +1226,8 @@ begin
       exit;
     if CompareText(ExtractFileDir(Target), ExpandConstant('{app}')) <> 0 then
       exit;
-    if FileExists(ExpandConstant('{app}\Shellmason.exe')) then
-      Wanted := ExpandConstant('{app}\Shellmason.exe')
-    else if FileExists(ExpandConstant('{app}\PsGuiBuilder.exe')) then
-      Wanted := ExpandConstant('{app}\PsGuiBuilder.exe')
-    else
+    Wanted := RestoredProgramExe;
+    if (Wanted = '') or (not FileExists(Wanted)) then
     begin
       DeleteFile(LnkPath);
       Log('Removed a shortcut whose program is gone: ' + LnkPath);
@@ -1298,10 +1335,8 @@ begin
   end
   else if not ClosedRunningApps then
     exit;
-  Exe := ExpandConstant('{app}\Shellmason.exe');
-  if not FileExists(Exe) then
-    Exe := ExpandConstant('{app}\PsGuiBuilder.exe');
-  if not FileExists(Exe) then
+  Exe := RestoredProgramExe;
+  if (Exe = '') or (not FileExists(Exe)) then
     exit;
   LogPath := SetupLogPath;
   if LogPath = '' then
@@ -1338,37 +1373,66 @@ begin
     ExecAsOriginalUser(ExpandConstant('{app}\Shellmason.exe'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
+function RestoredProgramExe: String;
+var
+  Version: String;
+begin
+  Result := '';
+  Version := BackupRecordedVersion;
+  { 0.3.0, 0.4.0, and 0.5.0 start PsGuiBuilder.exe. A leftover Shellmason.exe
+    from the failed install must not win over that restored program. }
+  if (Version = '0.3.0') or (Version = '0.4.0') or (Version = '0.5.0') then
+  begin
+    if FileExists(ExpandConstant('{app}\PsGuiBuilder.exe')) then
+    begin
+      Result := ExpandConstant('{app}\PsGuiBuilder.exe');
+      exit;
+    end;
+  end;
+  if FileExists(ExpandConstant('{app}\Shellmason.exe')) then
+    Result := ExpandConstant('{app}\Shellmason.exe')
+  else if FileExists(ExpandConstant('{app}\PsGuiBuilder.exe')) then
+    Result := ExpandConstant('{app}\PsGuiBuilder.exe');
+end;
+
+procedure FinishInterruptedInstall;
+begin
+  if RestoreDone then
+    exit;
+  if (not InstallStarted) or InstallCompleted or (not BackupCreated) then
+    exit;
+  RestoreDone := True;
+  if ManifestCheckFailed then
+  begin
+    WriteSetupLog('The install check did not run, so the new files were left as they are. The backup was left in place.');
+    exit;
+  end;
+  WriteSetupLog('Installation did not finish. Restoring the previous program files.');
+  if RestoreBackup then
+  begin
+    if not RemoveFilesNotInBackup then
+    begin
+      CleanupFailed := True;
+      WriteSetupLog('The restored-file cleanup failed. The backup was left at ' + BackupRoot + '.');
+    end;
+    if VerificationFailed then
+    begin
+      WriteSetupLog('The new files did not match the manifest, so the previous program was put back. The installed files are left as that previous version.');
+      RepairRestoredShortcuts;
+      RestoreDisplayVersion;
+    end;
+    if not CleanupFailed then
+      DiscardBackup;
+  end
+  else
+    RestoreFailed := True;
+end;
+
 procedure DeinitializeSetup;
 begin
   EnsureSetupLog;
-  if InstallStarted and (not InstallCompleted) and BackupCreated then
-  begin
-    if ManifestCheckFailed then
-      WriteSetupLog('The install check did not run, so the new files were left as they are. The backup was left in place.')
-    else
-    begin
-      WriteSetupLog('Installation did not finish. Restoring the previous program files.');
-      if RestoreBackup then
-      begin
-        if not RemoveFilesNotInBackup then
-        begin
-          CleanupFailed := True;
-          WriteSetupLog('The restored-file cleanup failed. The backup was left at ' + BackupRoot + '.');
-        end;
-        if VerificationFailed then
-        begin
-          WriteSetupLog('The new files did not match the manifest, so the previous program was put back. The installed files are left as that previous version.');
-          RepairRestoredShortcuts;
-          RestoreDisplayVersion;
-        end;
-        if not CleanupFailed then
-          DiscardBackup;
-      end
-      else
-        RestoreFailed := True;
-    end;
-  end
-  else if BackupCreated and InstallCompleted then
+  FinishInterruptedInstall;
+  if BackupCreated and InstallCompleted then
     DiscardBackup;
   if ManifestCheckFailed then
   begin

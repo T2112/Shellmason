@@ -50,8 +50,37 @@ if (-not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) {
 if (Test-Reparse $AppDir) { throw "Install folder is a reparse point: $AppDir" }
 if (Test-Reparse $BackupFiles) { throw "Backup files folder is a reparse point: $BackupFiles" }
 
-$appRoot = (Get-Full $AppDir).TrimEnd('\')
-$backupRoot = (Get-Full $BackupFiles).TrimEnd('\')
+function Test-DriveRoot([string] $Path) {
+    $full = Get-Full $Path
+    $root = [System.IO.Path]::GetPathRoot($full)
+    if ([string]::IsNullOrWhiteSpace($root)) { return $false }
+    $fullTrim = $full.TrimEnd('\', '/')
+    $rootTrim = $root.TrimEnd('\', '/')
+    if ($fullTrim.Equals($rootTrim, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+    # C:\ trimmed with the wrong character becomes C:, which is still the drive root.
+    if ($fullTrim -match '^[A-Za-z]:$') { return $true }
+    return $false
+}
+
+function Assert-AncestorsNotReparse([string] $Path) {
+    $current = Get-Full $Path
+    while ($true) {
+        $parent = [System.IO.Path]::GetDirectoryName($current)
+        if ([string]::IsNullOrEmpty($parent)) { break }
+        if ($parent.Equals($current, [System.StringComparison]::OrdinalIgnoreCase)) { break }
+        if (Test-Reparse $parent) {
+            throw "An ancestor of the install folder is a reparse point: $parent"
+        }
+        $current = $parent
+    }
+}
+
+if (Test-DriveRoot $AppDir) { throw "Install folder is a drive root: $AppDir" }
+Assert-AncestorsNotReparse $AppDir
+
+$appRoot = (Get-Full $AppDir).TrimEnd('\', '/')
+$backupRoot = (Get-Full $BackupFiles).TrimEnd('\', '/')
+if (Test-DriveRoot $appRoot) { throw "Install folder is a drive root: $AppDir" }
 if (-not (Test-UnderRoot $appRoot $appRoot)) { throw "Install folder path is not usable: $AppDir" }
 
 # A hashtable is reliable on Windows PowerShell 5.1. HashSet.Contains can miss a match there.
