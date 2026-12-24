@@ -161,7 +161,7 @@ function Assert-BackupGone([string] $Label) {
 function Assert-SetupLog([string] $Label, [string] $InnoLog) {
     $logText = ""
     if (Test-Path -LiteralPath $InnoLog) { $logText = Get-Content -LiteralPath $InnoLog -Raw }
-    $logs = Join-Path $env:APPDATA "Shellmason\logs"
+    $logs = Join-Path $env:ProgramData "Shellmason\logs"
     $written = @()
     if (Test-Path -LiteralPath $logs) {
         $written = @(Get-ChildItem -LiteralPath $logs -Filter "setup-*.log" -File -ErrorAction SilentlyContinue |
@@ -358,11 +358,41 @@ function New-BadManifestSetup {
     }
 }
 
+function Get-InstallHashes {
+    $hashes = @{}
+    Get-InstallFiles | ForEach-Object {
+        $hashes[(RelativePath $install $_)] = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash
+    }
+    return $hashes
+}
+
+function Assert-InstallUnchanged($Before, [string] $Label) {
+    foreach ($rel in $Before.Keys) {
+        $path = Join-Path $install $rel
+        if (-not (Test-Path -LiteralPath $path)) { throw "$Label removed $rel." }
+        $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+        if ($hash -ne $Before[$rel]) { throw "$Label changed $rel." }
+    }
+}
+
+function Assert-NoHandoffFiles([string] $Label) {
+    foreach ($root in @($env:PUBLIC, $env:ProgramData, (Join-Path $env:ProgramData "Shellmason"))) {
+        if (-not $root -or -not (Test-Path -LiteralPath $root)) { continue }
+        $hits = @(Get-ChildItem -LiteralPath $root -Filter "shellmason-*-*.txt" -File -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^shellmason-[0-9A-Za-z]+-(appdata|temp)\.txt$' })
+        if ($hits.Count -gt 0) {
+            throw "$Label found a handoff file: $($hits[0].FullName)"
+        }
+    }
+}
+
 function Invoke-CleanupFailure {
     Install-Baseline
+    Assert-NoHandoffFiles "cleanup-failure-before"
     $rel = Get-ManifestRelativePath
     $target = Join-Path $install $rel
     if (-not (Test-Path -LiteralPath $target)) { throw "cleanup-failure baseline is missing $rel." }
+    $before = Get-InstallHashes
     $backup = Join-Path $env:ProgramFiles "Shellmason.upgrade-backup"
     if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force }
     $files = Join-Path $backup "files"
@@ -392,23 +422,6 @@ function Invoke-CleanupFailure {
         $upgrade = Start-Process -FilePath $setup -ArgumentList (@(
             "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=$install", "/LOG=$log"
         )) -PassThru
-        $unlockBy = (Get-Date).AddSeconds(180)
-        $appLogDir = Join-Path $env:APPDATA "Shellmason\logs"
-        while (-not $upgrade.HasExited -and (Get-Date) -lt $unlockBy) {
-            $seen = $false
-            foreach ($candidate in @($log) + @(Get-ChildItem -LiteralPath $appLogDir -Filter "setup-*.log" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })) {
-                if (-not (Test-Path -LiteralPath $candidate)) { continue }
-                $text = Get-Content -LiteralPath $candidate -Raw -ErrorAction SilentlyContinue
-                if ($text -match "restored-file cleanup failed") { $seen = $true; break }
-            }
-            if ($seen) {
-                if ($locker -and -not $locker.HasExited) {
-                    Stop-Process -Id $locker.Id -Force -ErrorAction SilentlyContinue
-                }
-                break
-            }
-            Start-Sleep -Milliseconds 200
-        }
         Wait-Setup $upgrade "cleanup-failure"
         Write-Host "cleanup-failure exit code $($upgrade.ExitCode)"
         if (-not (Test-Path -LiteralPath $log)) { throw "cleanup-failure did not write $log." }
@@ -417,15 +430,12 @@ function Invoke-CleanupFailure {
             Get-Content -LiteralPath $log | Select-Object -Last 80 | ForEach-Object { Write-Host $_ }
             throw "cleanup-failure log did not record the cleanup failure."
         }
-        if ($logText -match "did not match the manifest") {
-            throw "cleanup-failure exit came from a manifest mismatch."
+        if ($logText -match "put back") {
+            throw "cleanup-failure said the previous files were put back."
         }
-        if ($logText -match "Installation did not finish") {
-            throw "cleanup-failure exit came from a copy abort."
-        }
-        if ($upgrade.ExitCode -ne 5) {
+        if ($upgrade.ExitCode -ne 7) {
             Get-Content -LiteralPath $log | Select-Object -Last 80 | ForEach-Object { Write-Host $_ }
-            throw "cleanup-failure expected exit 5, got $($upgrade.ExitCode)."
+            throw "cleanup-failure expected exit 7, got $($upgrade.ExitCode)."
         }
         if ($logText -notlike "*$backup*") {
             throw "cleanup-failure notice did not name the backup at $backup."
@@ -433,16 +443,95 @@ function Invoke-CleanupFailure {
         if (-not (Test-Path -LiteralPath (Join-Path $backup "BACKUP.COMPLETE"))) {
             throw "cleanup-failure deleted the upgrade backup."
         }
-        Write-Host "cleanup-failure kept $backup and exited 5."
+        Assert-InstallUnchanged $before "cleanup-failure"
+        Assert-NoHandoffFiles "cleanup-failure"
+        Write-Host "cleanup-failure kept $backup, left the install unchanged, and exited 7."
     }
     finally {
         if ($locker -and -not $locker.HasExited) {
             Stop-Process -Id $locker.Id -Force -ErrorAction SilentlyContinue
         }
-        if (Test-Path -LiteralPath $backup) {
-            Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    $retryLog = Join-Path $work "cleanup-failure-retry.log"
+    $retry = Start-Process -FilePath $setup -ArgumentList (@(
+        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=$install", "/LOG=$retryLog"
+    )) -PassThru
+    Wait-Setup $retry "cleanup-failure-retry"
+    if ($retry.ExitCode -ne 0) {
+        if (Test-Path -LiteralPath $retryLog) { Get-Content -LiteralPath $retryLog | Select-Object -Last 80 | ForEach-Object { Write-Host $_ } }
+        throw "cleanup-failure retry expected exit 0, got $($retry.ExitCode)."
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $install "Shellmason.exe"))) {
+        throw "cleanup-failure retry did not leave Shellmason.exe."
+    }
+    Assert-BackupGone "cleanup-failure-retry"
+    Write-Host "cleanup-failure retry succeeded after the lock was released."
+    Uninstall-TestApp
+}
+
+function Invoke-PostInstallCleanupFailure {
+    Install-Baseline
+    $late = Select-FileToLock
+    $rel = RelativePath $install $late.FullName
+    $backup = Join-Path $env:ProgramFiles "Shellmason.upgrade-backup"
+    $backupFile = Join-Path $backup "files\$rel"
+    $marker = Join-Path $backup "BACKUP.COMPLETE"
+    $log = Join-Path $work "postinstall-cleanup-failure.log"
+    $upgrade = Start-Process -FilePath $setup -ArgumentList (@(
+        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=$install", "/LOG=$log"
+    )) -PassThru
+    $deadline = (Get-Date).AddSeconds(120)
+    while (-not (Test-Path -LiteralPath $marker)) {
+        if ($upgrade.HasExited) { throw "postinstall-cleanup-failure setup exited before the backup was marked complete." }
+        if ((Get-Date) -gt $deadline) { throw "postinstall-cleanup-failure backup was not marked complete." }
+        Start-Sleep -Milliseconds 50
+    }
+    if (-not (Test-Path -LiteralPath $backupFile)) { throw "postinstall-cleanup-failure backup is missing $rel." }
+    Remove-Item -LiteralPath $backupFile -Force
+    $locker = Start-FileLock $late.FullName
+    Start-Sleep -Seconds 1
+    try {
+        Wait-Setup $upgrade "postinstall-cleanup-failure"
+        Write-Host "postinstall-cleanup-failure exit code $($upgrade.ExitCode)"
+        if (-not (Test-Path -LiteralPath $log)) { throw "postinstall-cleanup-failure did not write $log." }
+        $logText = Get-Content -LiteralPath $log -Raw
+        if ($logText -notmatch "restored-file cleanup failed") {
+            Get-Content -LiteralPath $log | Select-Object -Last 80 | ForEach-Object { Write-Host $_ }
+            throw "postinstall-cleanup-failure log did not record the cleanup failure."
+        }
+        if ($logText -notmatch "Installation did not finish") {
+            throw "postinstall-cleanup-failure did not restore after the copy stopped."
+        }
+        if ($upgrade.ExitCode -ne 5) {
+            Get-Content -LiteralPath $log | Select-Object -Last 80 | ForEach-Object { Write-Host $_ }
+            throw "postinstall-cleanup-failure expected exit 5, got $($upgrade.ExitCode)."
+        }
+        if ($logText -notlike "*$backup*") {
+            throw "postinstall-cleanup-failure notice did not name the backup at $backup."
+        }
+        if (-not (Test-Path -LiteralPath $marker)) {
+            throw "postinstall-cleanup-failure deleted the upgrade backup."
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path $install "Shellmason.exe"))) {
+            throw "postinstall-cleanup-failure did not leave a recoverable install."
+        }
+        $null = Assert-SetupLog "postinstall-cleanup-failure" $log
+        Write-Host "postinstall-cleanup-failure kept $backup and exited 5."
+    }
+    finally {
+        if ($locker -and -not $locker.HasExited) {
+            Stop-Process -Id $locker.Id -Force -ErrorAction SilentlyContinue
         }
     }
+    $exe = Join-Path $install "Shellmason.exe"
+    Start-Process -FilePath $exe -ArgumentList @("--no-update-check") -WorkingDirectory $install | Out-Null
+    $window = Wait-MainWindow "Shellmason" $exe
+    Stop-Process -Id $window.Id -Force
+    Write-Host "postinstall-cleanup-failure left a recoverable install."
+    if (Test-Path -LiteralPath $backup) {
+        Remove-Item -LiteralPath $backup -Recurse -Force
+    }
+    Uninstall-TestApp
 }
 
 function Invoke-StaleBackupRecovery {
@@ -751,6 +840,7 @@ try {
     if ($Case -ne "Mismatch") {
     Invoke-CleanupJunctionCase
     Invoke-CleanupFailure
+    Invoke-PostInstallCleanupFailure
     Invoke-StaleBackupRecovery
     Invoke-FailedUpgrade "relaunch-flag" @(
         "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CLOSEAPPLICATIONS", "/RELAUNCH"

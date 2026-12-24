@@ -75,6 +75,8 @@ Source: "Protect-UpgradeBackup.ps1"; Flags: dontcopy
 Source: "InstallManifest.txt"; Flags: dontcopy
 Source: "Test-InstallManifest.ps1"; Flags: dontcopy
 Source: "Remove-FilesNotInBackup.ps1"; Flags: dontcopy
+Source: "Protect-SetupLog.ps1"; Flags: dontcopy
+Source: "Resolve-OriginalUserTemp.ps1"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\Shellmason.exe"; IconFilename: "{app}\Shellmason.exe"
@@ -114,8 +116,6 @@ var
   RestoreFailed: Boolean;
   OriginalUserTempRead: Boolean;
   OriginalUserTempPath: String;
-  OriginalUserAppDataRead: Boolean;
-  OriginalUserAppDataPath: String;
   SetupLogPath: String;
   SetupLogReady: Boolean;
   VerificationFailed: Boolean;
@@ -177,12 +177,11 @@ end;
 function RecoverStaleBackup: Boolean; forward;
 function FinishPrepare: String; forward;
 procedure WriteSetupLog(const Line: String); forward;
-function OriginalUserAppData: String; forward;
 function OriginalUserTemp: String; forward;
 function BackupRoot: String; forward;
 procedure FinishInterruptedInstall; forward;
 function RestoredProgramExe: String; forward;
-function OriginalUserHandoffFile(const Kind: String): String; forward;
+function PrepareSetupLogFolder: Boolean; forward;
 
 // 0.3.0 and this version do not create a named mutex, so AppMutex cannot see a running copy.
 // Restart Manager does not close a file that is only in [InstallDelete]. This runs first and
@@ -203,7 +202,7 @@ begin
     if ManifestCheckFailed then
       Result := 'Shellmason could not run the install check. Reinstall Shellmason from the setup file by hand. Setup did not change the installed files.'
     else if CleanupFailed then
-      Result := 'The previous program files were put back, but setup could not remove every file from the failed install. The backup is still at ' + BackupRoot + '. Setup stopped so the installed files are left as they are.'
+      Result := 'Setup could not remove every leftover file from the previous upgrade. The backup is still at ' + BackupRoot + '. Setup stopped so the installed files are left as they are.'
     else
       Result := 'Could not restore the program files from the previous upgrade. Setup stopped so the installed files are left as they are.';
     exit;
@@ -758,6 +757,7 @@ begin
         exit code can be 5. }
       CleanupFailed := True;
       WriteSetupLog('The restored-file cleanup failed. The backup was left at ' + BackupRoot + '.');
+      Result := False;
       exit;
     end;
     DiscardBackup;
@@ -777,6 +777,7 @@ begin
     begin
       CleanupFailed := True;
       WriteSetupLog('The restored-file cleanup failed. The backup was left at ' + BackupRoot + '.');
+      Result := False;
     end
     else
       DiscardBackup;
@@ -798,12 +799,6 @@ begin
   if not EnoughDiskForBackup(AppDir, ExpandConstant('{autopf}')) then
   begin
     Result := False;
-    exit;
-  end;
-  if CleanupFailed then
-  begin
-    Log('Leaving the upgrade backup because the restored-file cleanup failed.');
-    BackupCreated := True;
     exit;
   end;
   if BackupCreated then
@@ -947,7 +942,7 @@ begin
     end
     else
     begin
-      if BackupCreated and (not CleanupFailed) then
+      if BackupCreated then
         DiscardBackup;
       InstallCompleted := True;
       DeleteOldProgramFiles;
@@ -1015,52 +1010,45 @@ begin
     (CompareText(AddBackslash(Left), AddBackslash(Right)) = 0);
 end;
 
-function OriginalUserAppData: String;
-var
-  OutFile, Params: String;
-  Code: Integer;
-  Text: AnsiString;
+function SetupLogFolder: String;
 begin
-  if OriginalUserAppDataRead then
-  begin
-    Result := OriginalUserAppDataPath;
-    exit;
-  end;
-  OriginalUserAppDataRead := True;
-  OriginalUserAppDataPath := '';
-  // The setup temp folder is writable only by the elevated setup. The original user
-  // writes the path under the public folder, which that user can write and setup can read.
-  OutFile := OriginalUserHandoffFile('appdata');
-  if FileExists(OutFile) then
-    DeleteFile(OutFile);
-  Params := '-NoProfile -NonInteractive -Command ' +
-    QuoteArg('$u = New-Object System.Text.UTF8Encoding $false; [IO.File]::WriteAllText(' +
-      PsQuote(OutFile) + ', [Environment]::GetFolderPath(''ApplicationData''), $u)');
-  if ExecAsOriginalUser(PowershellExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code) and
-    (Code = 0) and LoadStringFromFile(OutFile, Text) then
-  begin
-    if (Length(Text) >= 3) and (Text[1] = #$EF) and (Text[2] = #$BB) and (Text[3] = #$BF) then
-      Text := Copy(Text, 4, MaxInt);
-    OriginalUserAppDataPath := WithoutBom(String(Text));
-  end;
-  if FileExists(OutFile) then
-    DeleteFile(OutFile);
-  if OriginalUserAppDataPath <> '' then
-    Log('Original user AppData is ' + OriginalUserAppDataPath + '.')
-  else
-    Log('Could not read the original user AppData. The setup log will use that user''s temp folder.');
-  Result := OriginalUserAppDataPath;
+  Result := ExpandConstant('{commonappdata}\Shellmason\logs');
 end;
 
-function OriginalUserHandoffFile(const Kind: String): String;
+function PrepareSetupLogFolder: Boolean;
 var
-  PublicDir: String;
+  Code: Integer;
+  Params, ErrorFile: String;
+  Text: AnsiString;
 begin
-  PublicDir := GetEnv('PUBLIC');
-  if PublicDir = '' then
-    PublicDir := ExpandConstant('{commonappdata}');
-  Result := AddBackslash(PublicDir) + 'shellmason-' +
-    ExtractFileName(RemoveBackslash(ExpandConstant('{tmp}'))) + '-' + Kind + '.txt';
+  Result := False;
+  try
+    ExtractTemporaryFile('Protect-SetupLog.ps1');
+  except
+    Log('Could not extract the setup-log folder check.');
+    exit;
+  end;
+  ErrorFile := ExpandConstant('{tmp}\setup-log-guard-error.txt');
+  if FileExists(ErrorFile) then
+    DeleteFile(ErrorFile);
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' +
+    QuoteArg(ExpandConstant('{tmp}\Protect-SetupLog.ps1')) +
+    ' -Path ' + QuoteArg(SetupLogFolder) +
+    ' -ErrorLog ' + QuoteArg(ErrorFile);
+  if not Exec(PowershellExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code) then
+  begin
+    Log('Could not start the setup-log folder check.');
+    exit;
+  end;
+  if Code <> 0 then
+  begin
+    if LoadStringFromFile(ErrorFile, Text) then
+      Log('Setup log folder check failed: ' + Trim(String(Text)))
+    else
+      Log('Setup log folder check failed with exit code ' + IntToStr(Code) + '.');
+    exit;
+  end;
+  Result := True;
 end;
 
 procedure WriteSetupLog(const Line: String);
@@ -1074,36 +1062,24 @@ end;
 
 procedure EnsureSetupLog;
 var
-  Folder, Stamp, Fallback: String;
+  Stamp: String;
 begin
   if SetupLogReady then
     exit;
-  Stamp := GetDateTimeString('yyyymmdd-hhnnss', '-', '-');
-  Folder := '';
-  if OriginalUserAppData <> '' then
-    Folder := AddBackslash(OriginalUserAppData) + 'Shellmason\logs';
-  if (Folder <> '') and ForceDirectories(Folder) then
+  if not PrepareSetupLogFolder then
   begin
-    SetupLogPath := Folder + '\setup-' + Stamp + '-' +
-      ExtractFileName(RemoveBackslash(ExpandConstant('{tmp}'))) + '.log';
-    if SaveStringToFile(SetupLogPath, 'Shellmason setup log' + #13#10, False) then
-    begin
-      SetupLogReady := True;
-      WriteSetupLog('Setup started. This log is ' + SetupLogPath + '.');
-      exit;
-    end;
+    SetupLogPath := '';
+    Log('Could not write a setup log.');
+    exit;
   end;
-  Fallback := AddBackslash(OriginalUserTemp) + 'Shellmason-logs';
-  if ForceDirectories(Fallback) then
+  Stamp := GetDateTimeString('yyyymmdd-hhnnss', '-', '-');
+  SetupLogPath := SetupLogFolder + '\setup-' + Stamp + '-' +
+    ExtractFileName(RemoveBackslash(ExpandConstant('{tmp}'))) + '.log';
+  if SaveStringToFile(SetupLogPath, 'Shellmason setup log' + #13#10, False) then
   begin
-    SetupLogPath := Fallback + '\setup-' + Stamp + '-' +
-      ExtractFileName(RemoveBackslash(ExpandConstant('{tmp}'))) + '.log';
-    if SaveStringToFile(SetupLogPath, 'Shellmason setup log' + #13#10, False) then
-    begin
-      SetupLogReady := True;
-      WriteSetupLog('Setup started. The AppData log folder could not be written. This log is ' + SetupLogPath + '.');
-      exit;
-    end;
+    SetupLogReady := True;
+    WriteSetupLog('Setup started. This log is ' + SetupLogPath + '.');
+    exit;
   end;
   SetupLogPath := '';
   Log('Could not write a setup log.');
@@ -1111,7 +1087,12 @@ end;
 
 function InitializeSetup: Boolean;
 begin
-  Result := True;
+  Result := PrepareSetupLogFolder;
+  if not Result then
+  begin
+    Log('Setup stopped because the setup log folder is not safe to use.');
+    exit;
+  end;
   EnsureSetupLog;
 end;
 
@@ -1136,16 +1117,23 @@ begin
   end;
   OriginalUserTempRead := True;
   OriginalUserTempPath := '';
-  OutFile := OriginalUserHandoffFile('temp');
+  // The updater uses the temp folder of the user who started it. Elevated setup
+  // reads that path from the interactive user's SID and registry, and writes the
+  // result only to the admin-only setup temp folder.
+  OutFile := ExpandConstant('{tmp}\shellmason-user-temp.txt');
   if FileExists(OutFile) then
     DeleteFile(OutFile);
-  // The updater calls Path.GetTempPath in the user who started it, then quits.
-  // An elevated setup's own TEMP can be a different account. The setup temp folder
-  // is admin-only, so the original user writes this path under the public folder.
-  Params := '-NoProfile -NonInteractive -Command ' +
-    QuoteArg('$u = New-Object System.Text.UTF8Encoding $false; [IO.File]::WriteAllText(' +
-      PsQuote(OutFile) + ', [IO.Path]::GetTempPath(), $u)');
-  if ExecAsOriginalUser(PowershellExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code) and
+  try
+    ExtractTemporaryFile('Resolve-OriginalUserTemp.ps1');
+  except
+    Log('Could not extract the original-user temp check.');
+    Result := '';
+    exit;
+  end;
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' +
+    QuoteArg(ExpandConstant('{tmp}\Resolve-OriginalUserTemp.ps1')) +
+    ' -OutFile ' + QuoteArg(OutFile);
+  if Exec(PowershellExe, Params, '', SW_HIDE, ewWaitUntilTerminated, Code) and
     (Code = 0) and LoadStringFromFile(OutFile, Text) then
   begin
     if (Length(Text) >= 3) and (Text[1] = #$EF) and (Text[2] = #$BB) and (Text[3] = #$BF) then
@@ -1157,12 +1145,7 @@ begin
   if OriginalUserTempPath <> '' then
     Log('Original user temp is ' + OriginalUserTempPath + '.')
   else
-  begin
-    OriginalUserTempPath := GetEnv('TEMP');
-    if OriginalUserTempPath = '' then
-      OriginalUserTempPath := ExpandConstant('{localappdata}\Temp');
-    Log('Could not read the original user temp. Using ' + OriginalUserTempPath + '.');
-  end;
+    Log('Could not read the original user temp from that user''s SID.');
   Result := OriginalUserTempPath;
 end;
 
@@ -1440,7 +1423,7 @@ procedure DeinitializeSetup;
 begin
   EnsureSetupLog;
   FinishInterruptedInstall;
-  if BackupCreated and InstallCompleted and (not CleanupFailed) then
+  if BackupCreated and InstallCompleted then
     DiscardBackup;
   if ManifestCheckFailed then
   begin
@@ -1449,13 +1432,13 @@ begin
   end;
   if InstallCompleted then
   begin
-    if CleanupFailed then
-      ShowNotice('The previous program files were put back, but setup could not remove every file from the failed install. The backup is still at ' + BackupRoot + '.')
-    else if WizardSilent and RelaunchRequested and (not VerificationFailed) then
+    if WizardSilent and RelaunchRequested and (not VerificationFailed) then
       LaunchAfterSilentSuccess;
     exit;
   end;
-  if CleanupFailed and (not RestoreFailed) then
+  if CleanupFailed and (not RestoreFailed) and (not InstallStarted) then
+    ShowNotice('Setup could not remove every leftover file from the previous upgrade. The backup is still at ' + BackupRoot + '. The installed files are left as they are.')
+  else if CleanupFailed and (not RestoreFailed) then
     ShowNotice('The previous program files were put back, but setup could not remove every file from the failed install. The backup is still at ' + BackupRoot + '.')
   else if VerificationFailed and (not RestoreFailed) then
     ShowNotice('The new files did not match the manifest, so the previous program was put back. The installed files are left as that previous version.');

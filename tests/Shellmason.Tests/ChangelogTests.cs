@@ -30,10 +30,10 @@ public class ChangelogTests
         Assert.Contains("does not restore a backup left in `%ProgramData%\\Shellmason\\upgrade-backup`", release, StringComparison.Ordinal);
         Assert.Contains("the previous program is not started", release, StringComparison.Ordinal);
         Assert.Contains("not any folder named Temp", release, StringComparison.Ordinal);
-        Assert.Contains("A byte-order mark on that path is ignored.", release, StringComparison.Ordinal);
+        Assert.Contains("using that user's SID", release, StringComparison.Ordinal);
         Assert.Contains("does not show a window", release, StringComparison.Ordinal);
-        Assert.Contains("%APPDATA%\\Shellmason\\logs\\setup-<timestamp>-<id>.log", release, StringComparison.Ordinal);
-        Assert.Contains("%TEMP%\\Shellmason-logs\\setup-<timestamp>-<id>.log", release, StringComparison.Ordinal);
+        Assert.Contains("%ProgramData%\\Shellmason\\logs\\setup-<timestamp>-<id>.log", release, StringComparison.Ordinal);
+        Assert.Contains("exits with code 7", release, StringComparison.Ordinal);
         Assert.Contains("A file you added under the install folder is left in place.", release, StringComparison.Ordinal);
         Assert.Contains("The backup is deleted only after the cleanup succeeds.", release, StringComparison.Ordinal);
         Assert.Contains("That cleanup runs before setup chooses its exit code.", release, StringComparison.Ordinal);

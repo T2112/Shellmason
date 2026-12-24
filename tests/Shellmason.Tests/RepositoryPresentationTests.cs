@@ -54,8 +54,8 @@ public class RepositoryPresentationTests
         Assert.Contains("https://github.com/T2112/Shellmason/issues", readme, StringComparison.Ordinal);
         Assert.Contains("Point `SHELLMASON_SHELL` at a PowerShell 7 executable", readme, StringComparison.Ordinal);
         Assert.Contains("--no-update-check", readme, StringComparison.Ordinal);
-        Assert.Contains("%APPDATA%\\Shellmason\\logs\\setup-<timestamp>-<id>.log", readme, StringComparison.Ordinal);
-        Assert.Contains("%TEMP%\\Shellmason-logs\\setup-<timestamp>-<id>.log", readme, StringComparison.Ordinal);
+        Assert.Contains("%ProgramData%\\Shellmason\\logs\\setup-<timestamp>-<id>.log", readme, StringComparison.Ordinal);
+        Assert.DoesNotContain("%TEMP%\\Shellmason-logs\\setup-<timestamp>-<id>.log", readme, StringComparison.Ordinal);
         Assert.DoesNotContain("Setup always writes", readme, StringComparison.Ordinal);
         Assert.Contains("When `SHELLMASON_SHELL` is not set, `PSGUIBUILDER_SHELL` is still read.", readme, StringComparison.Ordinal);
     }
@@ -211,9 +211,11 @@ public class RepositoryPresentationTests
         Assert.Contains("function SetupCameFromUpdateDownload: Boolean;", setup, StringComparison.Ordinal);
         Assert.Contains("Shellmason-update-", setup, StringComparison.Ordinal);
         Assert.Contains("SameDir(Parent, OriginalUserTemp)", setup, StringComparison.Ordinal);
-        Assert.Contains("[IO.Path]::GetTempPath()", setup, StringComparison.Ordinal);
-        Assert.Contains("New-Object System.Text.UTF8Encoding $false", setup, StringComparison.Ordinal);
-        Assert.Contains("Result[1] = #$FEFF", setup, StringComparison.Ordinal);
+        Assert.Contains("Resolve-OriginalUserTemp.ps1", setup, StringComparison.Ordinal);
+        Assert.Contains("Protect-SetupLog.ps1", setup, StringComparison.Ordinal);
+        Assert.Contains("{commonappdata}\\Shellmason\\logs", setup, StringComparison.Ordinal);
+        Assert.DoesNotContain("OriginalUserHandoffFile", setup, StringComparison.Ordinal);
+        Assert.DoesNotContain("GetEnv('PUBLIC')", setup, StringComparison.Ordinal);
         Assert.Contains("ewNoWait, Code", setup, StringComparison.Ordinal);
         Assert.DoesNotContain("ExtractFileName(Parent), 'Temp'", setup, StringComparison.Ordinal);
         Assert.Contains("procedure ShowNotice(const Message: String);", setup, StringComparison.Ordinal);
@@ -231,11 +233,11 @@ public class RepositoryPresentationTests
         Assert.Contains("Test-UnderRoot", cleanup, StringComparison.Ordinal);
         Assert.Contains("Test-DriveRoot", cleanup, StringComparison.Ordinal);
         Assert.Contains("Assert-AncestorsNotReparse", cleanup, StringComparison.Ordinal);
-        Assert.Contains("Original user AppData is ", setup, StringComparison.Ordinal);
         Assert.Contains("Original user temp is ", setup, StringComparison.Ordinal);
+        Assert.Contains("Setup could not remove every leftover file from the previous upgrade.", setup, StringComparison.Ordinal);
         Assert.Contains("FinishInterruptedInstall", setup, StringComparison.Ordinal);
         Assert.Contains("Retrying cleanup of the leftover upgrade backup.", setup, StringComparison.Ordinal);
-        Assert.Contains("ExecAsOriginalUser(PowershellExe,", setup, StringComparison.Ordinal);
+        Assert.DoesNotContain("ExecAsOriginalUser(PowershellExe,", setup, StringComparison.Ordinal);
         Assert.DoesNotContain("System.Windows.Forms.MessageBox", setup, StringComparison.Ordinal);
         Assert.DoesNotContain("function BackupIsOlderThanInstalled", setup, StringComparison.Ordinal);
         Assert.Contains("The previous version will be put back.", setup, StringComparison.Ordinal);
