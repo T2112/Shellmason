@@ -31,6 +31,8 @@ public class ChangelogTests
         Assert.Contains("the previous program is not started", release, StringComparison.Ordinal);
         Assert.Contains("not any folder named Temp", release, StringComparison.Ordinal);
         Assert.Contains("using that user's SID", release, StringComparison.Ordinal);
+        Assert.Contains("setup exits with code 1", release, StringComparison.Ordinal);
+        Assert.Contains("/SUPPRESSMSGBOXES", release, StringComparison.Ordinal);
         Assert.Contains("does not show a window", release, StringComparison.Ordinal);
         Assert.Contains("%ProgramData%\\Shellmason\\logs\\setup-<timestamp>-<id>.log", release, StringComparison.Ordinal);
         Assert.Contains("exits with code 7", release, StringComparison.Ordinal);

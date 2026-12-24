@@ -1086,11 +1086,22 @@ begin
 end;
 
 function InitializeSetup: Boolean;
+var
+  Reason, Text, ErrorFile: String;
+  Raw: AnsiString;
 begin
   Result := PrepareSetupLogFolder;
   if not Result then
   begin
-    Log('Setup stopped because the setup log folder is not safe to use.');
+    Reason := 'the folder check failed';
+    ErrorFile := ExpandConstant('{tmp}\setup-log-guard-error.txt');
+    if LoadStringFromFile(ErrorFile, Raw) and (Trim(String(Raw)) <> '') then
+      Reason := Trim(String(Raw));
+    Text := 'Setup cannot use the log folder ' + SetupLogFolder + '. ' + Reason;
+    Log(Text);
+    // InitializeSetup returning False makes Inno exit with code 1.
+    if (not WizardSilent) and (not CmdHas('/VERYSILENT')) and (not CmdHas('/SUPPRESSMSGBOXES')) then
+      MsgBox(Text, mbError, MB_OK);
     exit;
   end;
   EnsureSetupLog;

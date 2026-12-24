@@ -3,6 +3,8 @@
 # Not related to any employment.
 #
 # Resolve the interactive user's temp folder from that user's SID and registry.
+# TEMP is read without expanding it in the elevated process. User-specific
+# names are expanded from that user's ProfileImagePath.
 # The result is written only to the admin-only output file setup passes in.
 # A standard user does not write this file.
 
@@ -13,6 +15,43 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+function Get-UnexpandedValue([Microsoft.Win32.RegistryKey] $Key, [string] $Name) {
+    if ($null -eq $Key) { return $null }
+    $value = $Key.GetValue($Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    if ($null -eq $value) { return $null }
+    return [string] $value
+}
+
+function Expand-FromProfile([string] $Value, [string] $UserProfile) {
+    $systemRoot = [Environment]::GetFolderPath("Windows")
+    $drive = [System.IO.Path]::GetPathRoot($systemRoot).TrimEnd('\')
+    if ($UserProfile -match '^[A-Za-z]:\\') {
+        $drive = [System.IO.Path]::GetPathRoot($UserProfile).TrimEnd('\')
+    }
+    $homePath = $UserProfile
+    if ($UserProfile.StartsWith($drive, [StringComparison]::OrdinalIgnoreCase)) {
+        $homePath = $UserProfile.Substring($drive.Length)
+    }
+    $replacements = [ordered]@{
+        "USERPROFILE" = $UserProfile
+        "HOMEDRIVE" = $drive
+        "HOMEPATH" = $homePath
+        "LOCALAPPDATA" = (Join-Path $UserProfile "AppData\Local")
+        "APPDATA" = (Join-Path $UserProfile "AppData\Roaming")
+        "SystemDrive" = $drive
+        "SystemRoot" = $systemRoot
+        "windir" = $systemRoot
+    }
+    $expanded = $Value
+    foreach ($name in @($replacements.Keys)) {
+        $expanded = [regex]::Replace($expanded, [regex]::Escape("%$name%"), [string] $replacements[$name], "IgnoreCase")
+    }
+    if ($expanded -match "%[^%]+%") {
+        throw "Temp path uses an environment name that is not expanded from the user's profile: $expanded"
+    }
+    return $expanded
+}
 
 $session = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
 $explorer = @(Get-Process -Name "explorer" -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session })
@@ -26,25 +65,36 @@ if (-not $owner -or [string]::IsNullOrWhiteSpace($owner.Sid)) {
     throw "Could not read the interactive user's SID."
 }
 $sid = $owner.Sid
-$profile = (Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid").ProfileImagePath
-if ([string]::IsNullOrWhiteSpace($profile)) {
+
+$profileKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid")
+try {
+    $userProfile = Get-UnexpandedValue $profileKey "ProfileImagePath"
+}
+finally {
+    if ($profileKey) { $profileKey.Dispose() }
+}
+if ([string]::IsNullOrWhiteSpace($userProfile)) {
     throw "No profile path for $sid."
 }
+$userProfile = Expand-FromProfile $userProfile ""
+$userProfile = $userProfile.Trim().TrimEnd('\')
 
 $temp = $null
-$envKey = "Registry::HKEY_USERS\$sid\Environment"
-if (Test-Path -LiteralPath $envKey) {
-    $temp = (Get-ItemProperty -LiteralPath $envKey -ErrorAction SilentlyContinue).TEMP
+$envKey = [Microsoft.Win32.Registry]::Users.OpenSubKey("$sid\Environment")
+try {
+    $temp = Get-UnexpandedValue $envKey "TEMP"
     if ([string]::IsNullOrWhiteSpace($temp)) {
-        $temp = (Get-ItemProperty -LiteralPath $envKey -ErrorAction SilentlyContinue).TMP
+        $temp = Get-UnexpandedValue $envKey "TMP"
     }
 }
-if ([string]::IsNullOrWhiteSpace($temp)) {
-    $temp = Join-Path $profile "AppData\Local\Temp"
+finally {
+    if ($envKey) { $envKey.Dispose() }
 }
-$temp = $temp.Replace("%USERPROFILE%", $profile).Replace("%userprofile%", $profile)
-$temp = [Environment]::ExpandEnvironmentVariables($temp)
-$temp = $temp.Trim().TrimEnd("\")
+if ([string]::IsNullOrWhiteSpace($temp)) {
+    $temp = Join-Path $userProfile "AppData\Local\Temp"
+}
+$temp = Expand-FromProfile $temp $userProfile
+$temp = $temp.Trim().TrimEnd('\')
 if ($temp.StartsWith("\\") -or ($temp -notmatch "^[A-Za-z]:\\")) {
     throw "Interactive user temp is not a local path."
 }

@@ -212,6 +212,11 @@ public class RepositoryPresentationTests
         Assert.Contains("Shellmason-update-", setup, StringComparison.Ordinal);
         Assert.Contains("SameDir(Parent, OriginalUserTemp)", setup, StringComparison.Ordinal);
         Assert.Contains("Resolve-OriginalUserTemp.ps1", setup, StringComparison.Ordinal);
+        Assert.Contains("Setup cannot use the log folder ", setup, StringComparison.Ordinal);
+        var tempScript = Read("installer/Resolve-OriginalUserTemp.ps1");
+        Assert.Contains("DoNotExpandEnvironmentNames", tempScript, StringComparison.Ordinal);
+        Assert.Contains("ProfileImagePath", tempScript, StringComparison.Ordinal);
+        Assert.DoesNotContain("ExpandEnvironmentVariables", tempScript, StringComparison.Ordinal);
         Assert.Contains("Protect-SetupLog.ps1", setup, StringComparison.Ordinal);
         Assert.Contains("{commonappdata}\\Shellmason\\logs", setup, StringComparison.Ordinal);
         Assert.DoesNotContain("OriginalUserHandoffFile", setup, StringComparison.Ordinal);

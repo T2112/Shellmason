@@ -375,14 +375,26 @@ function Assert-InstallUnchanged($Before, [string] $Label) {
     }
 }
 
-function Assert-NoHandoffFiles([string] $Label) {
-    foreach ($root in @($env:PUBLIC, $env:ProgramData, (Join-Path $env:ProgramData "Shellmason"))) {
+function Get-ShellmasonDropFiles {
+    $logs = Join-Path $env:ProgramData "Shellmason\logs"
+    $found = New-Object System.Collections.Generic.List[string]
+    foreach ($root in @($env:PUBLIC, $env:ProgramData)) {
         if (-not $root -or -not (Test-Path -LiteralPath $root)) { continue }
-        $hits = @(Get-ChildItem -LiteralPath $root -Filter "shellmason-*-*.txt" -File -Recurse -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -match '^shellmason-[0-9A-Za-z]+-(appdata|temp)\.txt$' })
-        if ($hits.Count -gt 0) {
-            throw "$Label found a handoff file: $($hits[0].FullName)"
+        foreach ($item in @(Get-ChildItem -LiteralPath $root -Filter "shellmason-*" -File -Recurse -Force -ErrorAction SilentlyContinue)) {
+            if ($item.FullName.StartsWith($logs + '\', [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+            $found.Add($item.FullName)
         }
+    }
+    return @($found)
+}
+
+$dropFilesBefore = @(Get-ShellmasonDropFiles)
+
+function Assert-NoHandoffFiles([string] $Label) {
+    $now = @(Get-ShellmasonDropFiles)
+    $created = @($now | Where-Object { $dropFilesBefore -notcontains $_ })
+    if ($created.Count -gt 0) {
+        throw "$Label found a shellmason file created during the run: $($created[0])"
     }
 }
 
@@ -786,6 +798,73 @@ function Invoke-OneBadUpgrade([string] $Label, [string] $BadSetup, [string[]] $I
     Write-Host "$Label uninstaller removed the restored $baselineVersion files, its unins000 files, and the ARP key."
 }
 
+function Invoke-MismatchCleanupFailure([string] $BadSetup) {
+    Install-Baseline
+    $rel = Get-ManifestRelativePath
+    $target = Join-Path $install $rel
+    if (-not (Test-Path -LiteralPath $target)) { throw "mismatch-cleanup-failure baseline is missing $rel." }
+    $backup = Join-Path $env:ProgramFiles "Shellmason.upgrade-backup"
+    $backupFile = Join-Path $backup "files\$rel"
+    $marker = Join-Path $backup "BACKUP.COMPLETE"
+    $log = Join-Path $work "mismatch-cleanup-failure.log"
+    $upgrade = Start-Process -FilePath $BadSetup -ArgumentList (@(
+        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/DIR=$install", "/LOG=$log"
+    )) -PassThru
+    $deadline = (Get-Date).AddSeconds(120)
+    while (-not (Test-Path -LiteralPath $marker)) {
+        if ($upgrade.HasExited) { throw "mismatch-cleanup-failure setup exited before the backup was marked complete." }
+        if ((Get-Date) -gt $deadline) { throw "mismatch-cleanup-failure backup was not marked complete." }
+        Start-Sleep -Milliseconds 50
+    }
+    if (-not (Test-Path -LiteralPath $backupFile)) { throw "mismatch-cleanup-failure backup is missing $rel." }
+    Remove-Item -LiteralPath $backupFile -Force
+    $locker = $null
+    try {
+        $sawMismatch = $false
+        $lockBy = (Get-Date).AddSeconds(180)
+        while (-not $upgrade.HasExited -and (Get-Date) -lt $lockBy) {
+            if ((Test-Path -LiteralPath $log) -and ((Get-Content -LiteralPath $log -Raw -ErrorAction SilentlyContinue) -match "did not match the manifest")) {
+                $sawMismatch = $true
+                $locker = Start-FileLock $target
+                break
+            }
+            Start-Sleep -Milliseconds 50
+        }
+        if (-not $sawMismatch -and -not $upgrade.HasExited) {
+            throw "mismatch-cleanup-failure log did not record the manifest mismatch before setup exited."
+        }
+        Wait-Setup $upgrade "mismatch-cleanup-failure"
+        Write-Host "mismatch-cleanup-failure exit code $($upgrade.ExitCode)"
+        if (-not (Test-Path -LiteralPath $log)) { throw "mismatch-cleanup-failure did not write $log." }
+        $logText = Get-Content -LiteralPath $log -Raw
+        if ($logText -notmatch "did not match the manifest") {
+            Get-Content -LiteralPath $log | Select-Object -Last 80 | ForEach-Object { Write-Host $_ }
+            throw "mismatch-cleanup-failure log did not record the manifest mismatch."
+        }
+        if ($logText -notmatch "restored-file cleanup failed") {
+            Get-Content -LiteralPath $log | Select-Object -Last 80 | ForEach-Object { Write-Host $_ }
+            throw "mismatch-cleanup-failure log did not record the cleanup failure."
+        }
+        if ($upgrade.ExitCode -ne 5) {
+            Get-Content -LiteralPath $log | Select-Object -Last 80 | ForEach-Object { Write-Host $_ }
+            throw "mismatch-cleanup-failure expected exit 5, got $($upgrade.ExitCode)."
+        }
+        if (-not (Test-Path -LiteralPath $marker)) {
+            throw "mismatch-cleanup-failure deleted the upgrade backup."
+        }
+        Write-Host "mismatch-cleanup-failure kept $backup and exited 5."
+    }
+    finally {
+        if ($locker -and -not $locker.HasExited) {
+            Stop-Process -Id $locker.Id -Force -ErrorAction SilentlyContinue
+        }
+        if (Test-Path -LiteralPath $backup) {
+            Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    Uninstall-TestApp
+}
+
 function Invoke-BadManifest {
     $manifest = Join-Path $PSScriptRoot "InstallManifest.txt"
     $publishManifest = Join-Path $root "artifacts\publish\InstallManifest.txt"
@@ -825,6 +904,7 @@ function Invoke-BadManifest {
 
         Invoke-OneBadUpgrade "bad-manifest" $badExe @() $false
         Invoke-OneBadUpgrade "bad-manifest-desktop" $badExe @("/TASKS=desktopicon") $true
+        Invoke-MismatchCleanupFailure $badExe
     }
     finally {
         [System.IO.File]::WriteAllBytes($manifest, $savedManifest)
@@ -1020,6 +1100,7 @@ try {
     if ($Case -ne "Rollback") {
         Invoke-BadManifest
     }
+    Assert-NoHandoffFiles "end-of-run"
 }
 finally {
     Stop-App
