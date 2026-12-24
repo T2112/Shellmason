@@ -1,0 +1,52 @@
+<!--
+  Personal project by Thomas Schueler.
+  Developed on personal time using personal equipment.
+  Not related to any employment.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>Shellmason</RootNamespace>
+    <AssemblyName>Shellmason</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\Shellmason.ico</ApplicationIcon>
+    <Description>Shellmason. Personal side project by Thomas Schueler. Developed on personal time using personal equipment. Not related to any employment.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Shellmason.Core\Shellmason.Core.csproj" />
+    <ProjectReference Include="..\Shellmason.PowerShell\Shellmason.PowerShell.csproj" />
+    <ProjectReference Include="..\Shellmason.ElevatedHost\Shellmason.ElevatedHost.csproj">
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <SkipGetTargetFrameworkProperties>true</SkipGetTargetFrameworkProperties>
+      <Private>false</Private>
+    </ProjectReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.PowerShell.SDK" Version="7.4.20" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\command-tree.json" Link="command-tree.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Resource Include="Assets\Shellmason.ico" />
+  </ItemGroup>
+
+  <Target Name="CopyElevatedHost" AfterTargets="Build">
+    <PropertyGroup>
+      <!-- A win-x64 publish places the helper under net8.0\win-x64. A normal build does not. -->
+      <_HostRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)\</_HostRid>
+      <_HostOut>$(MSBuildThisFileDirectory)..\Shellmason.ElevatedHost\bin\$(Configuration)\net8.0\$(_HostRid)</_HostOut>
+    </PropertyGroup>
+    <Error Text="The elevated helper was not built at $(_HostOut)." Condition="!Exists('$(_HostOut)Shellmason.ElevatedHost.dll')" />
+    <ItemGroup>
+      <_HostFile Include="$(_HostOut)*.dll" />
+      <_HostFile Include="$(_HostOut)*.exe" />
+      <_HostFile Include="$(_HostOut)*.json" />
+      <_HostFile Include="$(_HostOut)*.pdb" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_HostFile)" DestinationFolder="$(TargetDir)elevated-host\" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

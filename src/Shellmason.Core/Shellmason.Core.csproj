@@ -1,0 +1,16 @@
+<!--
+  Personal project by Thomas Schueler.
+  Developed on personal time using personal equipment.
+  Not related to any employment.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>Shellmason.Core</RootNamespace>
+    <AssemblyName>Shellmason.Core</AssemblyName>
+    <Description>Personal Shellmason core library.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Shellmason.Tests" />
+  </ItemGroup>
+</Project>

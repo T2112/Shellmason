@@ -17,7 +17,7 @@
     <Copyright>Copyright (c) 2026 Thomas Schueler. Personal project, developed on personal time using personal equipment. Not related to any employment.</Copyright>
     <RepositoryUrl>https://github.com/T2112/Shellmason</RepositoryUrl>
     <PackageProjectUrl>https://github.com/T2112/Shellmason</PackageProjectUrl>
-    <!-- The WPF markup compiler builds a *wpftmp project, so exclude that name too. -->
-    <TreatWarningsAsErrors Condition="'$(MSBuildProjectName)' != 'PsGuiBuilder' and !$(MSBuildProjectName.Contains('wpftmp'))">true</TreatWarningsAsErrors>
+    <!-- Shellmason is the WPF project. The markup compiler also builds a *wpftmp project, so exclude that name too. -->
+    <TreatWarningsAsErrors Condition="'$(MSBuildProjectName)' != 'Shellmason' and !$(MSBuildProjectName.Contains('wpftmp'))">true</TreatWarningsAsErrors>
   </PropertyGroup>
 </Project>
