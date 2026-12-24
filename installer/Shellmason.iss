@@ -1004,10 +1004,30 @@ begin
     Result := Trim(Copy(Result, 2, MaxInt));
 end;
 
+function GetLongPathName(ShortPath, LongPath: String; Length: Integer): Integer;
+  external 'GetLongPathNameW@kernel32.dll stdcall';
+
+function LongPath(const Path: String): String;
+var
+  Buffer: String;
+  Len: Integer;
+begin
+  Result := Path;
+  if Path = '' then
+    exit;
+  SetLength(Buffer, 512);
+  Len := GetLongPathName(Path, Buffer, 512);
+  if (Len > 0) and (Len < 512) then
+  begin
+    SetLength(Buffer, Len);
+    Result := Buffer;
+  end;
+end;
+
 function SameDir(const Left, Right: String): Boolean;
 begin
   Result := (Left <> '') and (Right <> '') and
-    (CompareText(AddBackslash(Left), AddBackslash(Right)) = 0);
+    (CompareText(AddBackslash(LongPath(Left)), AddBackslash(LongPath(Right))) = 0);
 end;
 
 function SetupLogFolder: String;
@@ -1156,7 +1176,14 @@ begin
   if OriginalUserTempPath <> '' then
     Log('Original user temp is ' + OriginalUserTempPath + '.')
   else
-    Log('Could not read the original user temp from that user''s SID.');
+  begin
+    if LoadStringFromFile(OutFile + '.err', Text) then
+      Log('Could not read the original user temp from that user''s SID: ' + Trim(String(Text)))
+    else
+      Log('Could not read the original user temp from that user''s SID.');
+  end;
+  if FileExists(OutFile + '.err') then
+    DeleteFile(OutFile + '.err');
   Result := OriginalUserTempPath;
 end;
 

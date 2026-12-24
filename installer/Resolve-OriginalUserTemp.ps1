@@ -16,6 +16,14 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+trap {
+    $message = "{0}" -f $_.Exception.Message
+    try {
+        [System.IO.File]::WriteAllText("$OutFile.err", $message)
+    } catch {}
+    exit 1
+}
+
 function Get-UnexpandedValue([Microsoft.Win32.RegistryKey] $Key, [string] $Name) {
     if ($null -eq $Key) { return $null }
     $value = $Key.GetValue($Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
@@ -45,7 +53,11 @@ function Expand-FromProfile([string] $Value, [string] $UserProfile) {
     }
     $expanded = $Value
     foreach ($name in @($replacements.Keys)) {
-        $expanded = [regex]::Replace($expanded, [regex]::Escape("%$name%"), [string] $replacements[$name], "IgnoreCase")
+        $expanded = [regex]::Replace(
+        $expanded,
+        [regex]::Escape("%$name%"),
+        [string] $replacements[$name],
+        [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
     }
     if ($expanded -match "%[^%]+%") {
         throw "Temp path uses an environment name that is not expanded from the user's profile: $expanded"

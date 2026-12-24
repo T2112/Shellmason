@@ -967,7 +967,13 @@ try {
         }
         Assert-Restored $before
         Assert-BackupGone "old-updater-abort"
-        $window = Wait-MainWindow "Shellmason" $exe
+        try {
+            $window = Wait-MainWindow "Shellmason" $exe
+        }
+        catch {
+            if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Select-Object -Last 80 | ForEach-Object { Write-Host $_ } }
+            throw
+        }
         if ($window.MainWindowTitle -ne "Shellmason") { throw "old-updater-abort title was '$($window.MainWindowTitle)'." }
         Stop-Process -Id $window.Id -Force
         Write-Host "Old updater abort reopened Shellmason without /RELAUNCH."
