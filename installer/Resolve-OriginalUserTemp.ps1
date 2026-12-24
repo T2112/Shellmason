@@ -34,22 +34,25 @@ function Get-UnexpandedValue([Microsoft.Win32.RegistryKey] $Key, [string] $Name)
 function Expand-FromProfile([string] $Value, [string] $UserProfile) {
     $systemRoot = [Environment]::GetFolderPath("Windows")
     $drive = [System.IO.Path]::GetPathRoot($systemRoot).TrimEnd('\')
-    if ($UserProfile -match '^[A-Za-z]:\\') {
-        $drive = [System.IO.Path]::GetPathRoot($UserProfile).TrimEnd('\')
-    }
-    $homePath = $UserProfile
-    if ($UserProfile.StartsWith($drive, [StringComparison]::OrdinalIgnoreCase)) {
-        $homePath = $UserProfile.Substring($drive.Length)
-    }
     $replacements = [ordered]@{
-        "USERPROFILE" = $UserProfile
-        "HOMEDRIVE" = $drive
-        "HOMEPATH" = $homePath
-        "LOCALAPPDATA" = (Join-Path $UserProfile "AppData\Local")
-        "APPDATA" = (Join-Path $UserProfile "AppData\Roaming")
         "SystemDrive" = $drive
         "SystemRoot" = $systemRoot
         "windir" = $systemRoot
+    }
+    if (-not [string]::IsNullOrWhiteSpace($UserProfile)) {
+        if ($UserProfile -match '^[A-Za-z]:\\') {
+            $drive = [System.IO.Path]::GetPathRoot($UserProfile).TrimEnd('\')
+            $replacements["SystemDrive"] = $drive
+        }
+        $homePath = $UserProfile
+        if ($UserProfile.StartsWith($drive, [StringComparison]::OrdinalIgnoreCase)) {
+            $homePath = $UserProfile.Substring($drive.Length)
+        }
+        $replacements["USERPROFILE"] = $UserProfile
+        $replacements["HOMEDRIVE"] = $drive
+        $replacements["HOMEPATH"] = $homePath
+        $replacements["LOCALAPPDATA"] = Join-Path $UserProfile "AppData\Local"
+        $replacements["APPDATA"] = Join-Path $UserProfile "AppData\Roaming"
     }
     $expanded = $Value
     foreach ($name in @($replacements.Keys)) {
